@@ -369,6 +369,18 @@ DB가 다른 PC에 있으면 <code>Host</code>에 그 PC의 IP를 적고, 그 PC
 <div class="step"><b class="no">3</b><b>확인</b><br>
 전보다 "ML 이상" 알림이 눈에 띄게 줄었으면 성공입니다. 하루 정도 지켜보세요.</div>
 
+<div class="warn">⚠️ <b>v0.7.9 로 업데이트했다면 재학습을 한 번 다시 하세요.</b> v0.7.9 부터 판정 규칙이 바뀌었습니다
+(로봇이 멈춰 있을 때의 오탐 수정 — 범용 채널의 원시 온도 <code>temp_raw</code> 는 이상 판정에서 빠지고,
+신호마다 최소 변동폭을 두고, ML 알림은 15초 이상 이어질 때만 뜹니다). 예전 모델도 동작은 하지만,
+새 규칙으로 다시 학습해야 AI 입력이 런타임과 정확히 맞습니다. 과열 감시는 네이티브(DRFL) 채널의 온도(℃)로 계속됩니다.</div>
+
+<p><b>그래도 특정 신호가 자꾸 뜨면</b> — 감시 서버 <code>appsettings.json</code> 의 <code>Collector:Cbm</code> 에서 조정할 수 있습니다
+(바꾼 뒤 서비스 다시 시작, 하한을 바꿨다면 재학습도 다시):</p>
+<pre style="background:#f0f3f7; padding:10px 14px; border-radius:6px; font-size:13px">"Cbm": {
+  "SignalMinStd": { "전류A": 0.2, "외란Nm": 2.0 },   // 신호별 최소 변동폭 (기본 전류 0.1A · 외란 1.0Nm)
+  "MlDebounce": 30                                 // ML 알림까지 연속 이상 초 (기본 15)
+}</pre>
+
 <div class="warn">⚠️ <b>정상 데이터로만 학습하세요.</b> <code>--since</code> 기간에 로봇이 이상하게 돌던 날·장시간
 멈춰 있던 날이 섞이면 AI가 그 상태를 "평소"로 외워버려 정작 진짜 이상을 놓칩니다.
 문제가 있었던 날은 기간에서 빼세요.</div>

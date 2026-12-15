@@ -156,7 +156,7 @@ namespace BODA.CMS.Collector
             // 기준선 학습창은 Collector:Cbm 설정(작업 사이클 기반)에서 온다.
             var cbm = new CbmMonitor(_options.Cbm.ToCbmOptions());
             _dashboard.Register(robot.RobotId, source, cbm, null); // 즉시 노출 — ML 로드(콜드 10초+)를 기다리지 않는다
-            MlAnomalyMonitor? ml = MlAnomalyMonitor.TryLoad(Path.Combine(AppContext.BaseDirectory, "models"));
+            MlAnomalyMonitor? ml = MlAnomalyMonitor.TryLoad(Path.Combine(AppContext.BaseDirectory, "models"), _options.Cbm.ToMlOptions());
             ml?.Attach(cbm);
             if (ml is not null) _dashboard.Register(robot.RobotId, source, cbm, ml); // ML 준비 후 갱신
 

@@ -26,9 +26,9 @@ namespace BODA.CMS.Drivers.Doosan
         public const float PositionScaleDeg = 0.1f;
 
         /// <summary>VendorRaw 키 — 온도 원시값(300~305, ≈1℃/count 추정). 키는 UI 라벨 열(8자)에 맞춘 짧은 이름.</summary>
-        public const string RawTemperatureKey = "temp_raw";
+        public const string RawTemperatureKey = TelemetrySignals.RawTemperatureKey;
         /// <summary>VendorRaw 키 — 전류/토크 원시값(400~405, 스케일 미확정).</summary>
-        public const string RawCurrentTorqueKey = "cur_raw";
+        public const string RawCurrentTorqueKey = TelemetrySignals.RawCurrentKey;
 
         public static readonly RobotCapabilities StaticCapabilities = new()
         {

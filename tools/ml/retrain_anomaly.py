@@ -6,7 +6,12 @@ z-파이프라인을 재현해 윈도 피처를 뽑고, IsolationForest를 학�
 
 런타임 재현 (Analytics/CbmMonitor.cs 와 동일해야 함):
   1초 버킷 평균 집계 → 세그먼트별 첫 60집계로 기준선(평균/σ) 학습
-  → 실효 σ = max(σ, 1e-3, 0.01·|μ|) → 이후 집계만 z-정규화 → 10집계 슬라이딩 윈도.
+  → 실효 σ = max(σ, 신호별 하한(SIGNAL_MIN_STD, 없으면 1e-3), 0.01·|μ|, 0.01·같은 신호 축들의 최대|μ|)
+  → 이후 집계만 z-정규화
+  → 10집계 슬라이딩 윈도.
+  감시 제외 신호(CbmOptions.ExcludedSignals)는 학습에서도 뺀다: 위치·속도, 원시 온도(temp_raw)·
+  원시 속도(vel_raw). 정규화 온도(temperature_c)는 런타임이 기준선 z 가 아닌 절대 임계(의사 z)로
+  판정하므로 기준선 z 로 학습하면 런타임과 어긋난다 — 역시 제외.
   (기준선은 프로세스 수명 단위지만, 여기서는 수집 공백(--gap-seconds)으로 세그먼트를
    근사한다 — 재접속마다 기준선을 다시 잡는 보수적 근사.)
 
@@ -37,12 +42,28 @@ LEARNING_AGGREGATES = 60   # CbmOptions.LearningAggregates 기본값 — Collect
                            # --learning-aggregates 로 같은 값을 넘겨야 런타임 z-공간과 정합된다.
 ABSOLUTE_MIN_STD = 1e-3    # CbmOptions.AbsoluteMinStd
 RELATIVE_MIN_STD = 0.01    # CbmOptions.RelativeMinStd
+AXIS_SCALE_RELATIVE_MIN_STD = 0.01  # CbmOptions.AxisScaleRelativeMinStd (같은 신호 축들의 최대 |μ| 기준)
+# CbmOptions.DefaultSignalMinStd 와 같아야 한다 (DB 컬럼명/VendorRaw 키 → 신호 단위 σ 하한).
+# Collector:Cbm:SignalMinStd 로 현장 값을 바꿨다면 여기도 같이 바꿀 것.
+SIGNAL_MIN_STD = {
+    "current_a": 0.1,            # 전류A
+    "torque_nm": 0.5,            # 토크Nm
+    "model_torque_nm": 0.5,      # 모델Nm
+    "external_torque_nm": 1.0,   # 외란Nm
+    "cur_raw": 1.0,
+    "tor_raw": 1.0,
+}
+# CbmOptions.ExcludedSignals 중 VendorRaw 키 — 런타임 ML 이 보지 않는 신호
+EXCLUDED_RAW_KEYS = {"temp_raw", "vel_raw"}
+# 임계 = 검증(정상) 점수의 이 분위수. 0.005(0.5%) → 0.001(0.1%): 신호×축 수십 개를 매초 채점하면
+# 0.5%로는 정상 운전에서도 수 분마다 알림이 났다 (2026-12 현장).
+THRESHOLD_QUANTILE = 0.001
 SEED = 20260708
 
 FEATURE_NAMES = ["mean", "std", "rms", "min", "max", "slope"]
 
-# CBM 감시 대상 신호 컬럼 (위치/속도는 CbmOptions.ExcludedSignals — 동작 의존이라 제외)
-SIGNAL_COLUMNS = ["torque_nm", "model_torque_nm", "external_torque_nm", "current_a", "temperature_c"]
+# CBM 기준선 z 로 감시되는 신호 컬럼 (위치/속도는 동작 의존이라 제외, 온도는 절대 임계라 제외)
+SIGNAL_COLUMNS = ["torque_nm", "model_torque_nm", "external_torque_nm", "current_a"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -62,6 +83,8 @@ def parse_args() -> argparse.Namespace:
                    help="실 데이터 윈도 최소 개수 — 미달 시 중단 (기본 5000 ≈ 신호당 수 시간)")
     p.add_argument("--learning-aggregates", type=int, default=LEARNING_AGGREGATES,
                    help="기준선 학습 집계 수(초) — 런타임 Collector:Cbm 학습창과 같아야 함 (기본 60)")
+    p.add_argument("--threshold-quantile", type=float, default=THRESHOLD_QUANTILE,
+                   help="임계 분위수 — 정상 윈도 중 이상으로 볼 비율 (기본 0.001 = 0.1%%)")
     p.add_argument("--out", default=None, help="출력 디렉터리 (기본: 저장소 models/)")
     return p.parse_args()
 
@@ -104,14 +127,14 @@ def load_series(conn, args: argparse.Namespace) -> dict[tuple, list[tuple[float,
             for robot, channel, axis, epoch, val in cur:
                 series.setdefault((robot, channel, col, int(axis)), []).append((float(epoch), float(val)))
 
-        # vendor_raw jsonb 숫자 배열 (modbus cur_raw/temp_raw 등) — 런타임도 이 키들을 감시한다
+        # vendor_raw jsonb 숫자 배열 (modbus cur_raw 등) — 런타임 감시 제외 키(temp_raw·vel_raw)는 뺀다
         cur.execute(f"""
             SELECT DISTINCT robot_id, channel, k.key
             FROM telemetry_frames, LATERAL jsonb_object_keys(vendor_raw) AS k(key)
             WHERE {where} AND vendor_raw IS NOT NULL
               AND jsonb_typeof(vendor_raw->k.key) = 'array'
             """, params)
-        raw_keys = cur.fetchall()
+        raw_keys = [r for r in cur.fetchall() if r[2] not in EXCLUDED_RAW_KEYS]
         for robot, channel, key in raw_keys:
             cur.execute(f"""
                 SELECT ax.ordinality, extract(epoch FROM date_trunc('second', time))::bigint, avg(ax.val::float8)
@@ -126,6 +149,24 @@ def load_series(conn, args: argparse.Namespace) -> dict[tuple, list[tuple[float,
     return series
 
 
+def effective_std(signal: str, std: float, mean: float, signal_scale: float = 0.0) -> float:
+    """런타임 CbmOptions.EffectiveStd 와 동일."""
+    floor = max(SIGNAL_MIN_STD.get(signal, ABSOLUTE_MIN_STD), ABSOLUTE_MIN_STD)
+    return max(std, floor, RELATIVE_MIN_STD * abs(mean), AXIS_SCALE_RELATIVE_MIN_STD * abs(signal_scale))
+
+
+def split_segments(points: list[tuple[float, float]], gap_seconds: int) -> list[tuple[float, list[float]]]:
+    """수집 공백 기준 세그먼트 분리 → [(시작 시각, 값들)] (load_series 가 시간순 정렬 보장)."""
+    segments: list[tuple[float, list[float]]] = []
+    prev_t = None
+    for t, v in points:
+        if prev_t is None or t - prev_t > gap_seconds:
+            segments.append((t, []))
+        segments[-1][1].append(v)
+        prev_t = t
+    return segments
+
+
 def z_windows(series: dict[tuple, list[tuple[float, float]]], gap_seconds: int, stride: int,
               learning_aggregates: int = LEARNING_AGGREGATES) -> np.ndarray:
     """세그먼트별 기준선 학습 → z → 슬라이딩 윈도 피처 (런타임 CbmMonitor/MlAnomalyMonitor 재현)."""
@@ -135,23 +176,26 @@ def z_windows(series: dict[tuple, list[tuple[float, float]]], gap_seconds: int, 
     den = float((x_center**2).sum())
     skipped_short = 0
 
-    for key, points in series.items():
-        # 세그먼트 분리: 수집 공백 기준
-        segments: list[list[float]] = [[]]
-        prev_t = None
-        for t, v in points:  # load_series가 시간순 정렬 보장
-            if prev_t is not None and t - prev_t > gap_seconds:
-                segments.append([])
-            segments[-1].append(v)
-            prev_t = t
+    seg_map = {key: split_segments(points, gap_seconds) for key, points in series.items()}
 
-        for seg in segments:
+    # 신호 규모 (런타임 CbmMonitor 의 signalScale): (로봇, 채널, 신호, 세그먼트 시작) → 축들 중 최대 |기준선 평균|.
+    # 같은 채널의 축들은 같은 프레임에서 오므로 세그먼트 시작 시각이 일치한다.
+    scale: dict[tuple, float] = {}
+    for key, segs in seg_map.items():
+        for start, seg in segs:
+            if len(seg) >= learning_aggregates:
+                k = (key[0], key[1], key[2], start)
+                scale[k] = max(scale.get(k, 0.0), abs(float(np.mean(seg[:learning_aggregates]))))
+
+    for key, segs in seg_map.items():
+        for start, seg in segs:
             if len(seg) < learning_aggregates + WINDOW:
                 skipped_short += 1
                 continue
             base = np.asarray(seg[:learning_aggregates])
             mean = float(base.mean())
-            std = max(float(base.std(ddof=1)), ABSOLUTE_MIN_STD, RELATIVE_MIN_STD * abs(mean))
+            std = effective_std(key[2], float(base.std(ddof=1)), mean,
+                                scale.get((key[0], key[1], key[2], start), 0.0))
             z = (np.asarray(seg[learning_aggregates:]) - mean) / std
 
             for s in range(0, len(z) - WINDOW + 1, stride):
@@ -231,11 +275,12 @@ def main() -> None:
                             random_state=SEED, n_jobs=-1)
     model.fit(X_train)
 
-    # 임계값: 검증(정상) 점수의 0.5퍼센타일 — 부트스트랩과 동일 캘리브레이션.
+    # 임계값: 검증(정상) 점수의 하위 분위수 (기본 0.1%).
     val_scores = model.decision_function(X_val)
-    threshold = float(np.quantile(val_scores, 0.005))
+    q = min(max(args.threshold_quantile, 1e-5), 0.1)
+    threshold = float(np.quantile(val_scores, q))
     print(f"validation decision_function: min={val_scores.min():.4f} "
-          f"p0.5={threshold:.4f} median={np.median(val_scores):.4f}")
+          f"p{q * 100:g}={threshold:.4f} median={np.median(val_scores):.4f}")
 
     onnx_model = convert_sklearn(
         model,
@@ -250,7 +295,8 @@ def main() -> None:
         "window": WINDOW,
         "threshold": threshold,
         "featureNames": FEATURE_NAMES,
-        "learningAggregates": args.learning_aggregates,  # 추적용 — 런타임은 Collector:Cbm 설정을 따른다
+        "learningAggregates": args.learning_aggregates,
+        "thresholdQuantile": q,  # 추적용 — 런타임은 Collector:Cbm 설정을 따른다
         "trainedAtUtc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "note": f"실 데이터 재학습 — 시리즈 {n_series}개, 실 윈도 {len(X_real)}개"
                 f"{f' + 합성 {n_syn}개' if n_syn else ''}"

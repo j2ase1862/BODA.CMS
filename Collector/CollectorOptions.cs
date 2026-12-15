@@ -1,4 +1,5 @@
 using BODA.CMS.Analytics;
+using BODA.CMS.Analytics.Ml;
 
 namespace BODA.CMS.Collector
 {
@@ -37,6 +38,13 @@ namespace BODA.CMS.Collector
         /// <summary>온도 알람 임계(℃) — 이상 지속 시 "과열" Alarm. 미설정 시 엔진 기본(75).</summary>
         public double? TemperatureAlarmCelsius { get; set; }
 
+        /// <summary>신호별 σ 하한 재정의 (예: { "전류A": 0.2, "외란Nm": 2.0 }) — 지정한 신호만 엔진 기본을 덮어쓴다.
+        /// ⚠ 바꾸면 AI 재학습 스크립트(tools/ml/retrain_anomaly.py SIGNAL_MIN_STD)도 같은 값이어야 ML z-공간이 정합된다.</summary>
+        public Dictionary<string, double>? SignalMinStd { get; set; }
+
+        /// <summary>ML 알림 디바운스(연속 임계 미달 초) 재정의. 미설정 시 엔진 기본(15).</summary>
+        public int? MlDebounce { get; set; }
+
         /// <summary>유효 학습창(초): 직접 지정 > 사이클×횟수 > 기본 60. 하한 30초 (집계 1초 = 1건).</summary>
         public int EffectiveLearningSeconds()
         {
@@ -50,8 +58,18 @@ namespace BODA.CMS.Collector
             CbmOptions o = CbmOptions.Default with { LearningAggregates = EffectiveLearningSeconds() };
             if (TemperatureWarnCelsius is { } warn) o = o with { TemperatureWarnC = warn };
             if (TemperatureAlarmCelsius is { } alarm) o = o with { TemperatureAlarmC = alarm };
+            if (SignalMinStd is { Count: > 0 } overrides)
+            {
+                var merged = new Dictionary<string, double>(CbmOptions.DefaultSignalMinStd);
+                foreach ((string signal, double floor) in overrides)
+                    if (floor > 0) merged[signal] = floor;
+                o = o with { SignalMinStd = merged };
+            }
             return o;
         }
+
+        public MlOptions ToMlOptions() =>
+            MlDebounce is int d ? MlOptions.Default with { Debounce = Math.Max(1, d) } : MlOptions.Default;
     }
 
     /// <summary>수집 대상 로봇 1대 — 벤더 카탈로그의 드라이버 세트가 이 엔드포인트로 붙는다.</summary>

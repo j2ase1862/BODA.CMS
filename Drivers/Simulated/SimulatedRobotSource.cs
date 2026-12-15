@@ -182,8 +182,8 @@ namespace BODA.CMS.Drivers.Simulated
                 JointPositionDeg = pos,
                 VendorRaw = new Dictionary<string, double[]>
                 {
-                    ["temp_raw"] = rawTemp,
-                    ["cur_raw"] = rawCur,
+                    [TelemetrySignals.RawTemperatureKey] = rawTemp,
+                    [TelemetrySignals.RawCurrentKey] = rawCur,
                 },
             };
         }

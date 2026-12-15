@@ -60,6 +60,30 @@ namespace BODA.CMS.Tests
         }
 
         [Fact]
+        public void 신호별_시그마_하한_설정은_지정한_신호만_덮어쓴다()
+        {
+            var s = new CbmSettings
+            {
+                SignalMinStd = new() { ["전류A"] = 0.25, ["외란Nm"] = 0, ["새신호"] = 2.0 },
+            };
+            var o = s.ToCbmOptions();
+            Assert.Equal(0.25, o.SignalMinStd["전류A"]);
+            Assert.Equal(1.0, o.SignalMinStd["외란Nm"]);   // 0 이하는 무시 — 기본 유지
+            Assert.Equal(2.0, o.SignalMinStd["새신호"]);
+            Assert.Equal(0.5, o.SignalMinStd["토크Nm"]);   // 미지정은 기본 유지
+
+            Assert.Same(BODA.CMS.Analytics.CbmOptions.DefaultSignalMinStd, new CbmSettings().ToCbmOptions().SignalMinStd);
+        }
+
+        [Fact]
+        public void ML_디바운스_설정은_MlOptions에_반영된다()
+        {
+            Assert.Equal(15, new CbmSettings().ToMlOptions().Debounce);
+            Assert.Equal(30, new CbmSettings { MlDebounce = 30 }.ToMlOptions().Debounce);
+            Assert.Equal(1, new CbmSettings { MlDebounce = 0 }.ToMlOptions().Debounce);
+        }
+
+        [Fact]
         public void CbmOptions_로_변환하면_학습_집계수에_반영된다()
         {
             var s = new CbmSettings { CycleSeconds = 60, CyclesToLearn = 3 };

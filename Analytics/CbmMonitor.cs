@@ -171,6 +171,13 @@ namespace BODA.CMS.Analytics
             var aggregates = new List<CbmAggregate>();
             _evaluatedOnce = true;
 
+            // 신호 규모: 같은 신호의 학습 완료 축들 중 최대 |기준선 평균| — 0 근처 축의 σ 하한 근거
+            // (CbmOptions.AxisScaleRelativeMinStd). 기준선은 학습 후 고정이라 값도 사실상 고정이다.
+            var signalScale = new Dictionary<string, double>();
+            foreach (((string sig, _), AxisState st) in _states)
+                if (st.IsLearned(_options))
+                    signalScale[sig] = Math.Max(signalScale.GetValueOrDefault(sig), Math.Abs(st.Baseline.Mean));
+
             foreach (((string signal, int axis), (double sum, int n)) in _accum)
             {
                 if (n == 0) continue;
@@ -195,8 +202,7 @@ namespace BODA.CMS.Analytics
                 }
 
                 double mean = s.Baseline.Mean;
-                double std = Math.Max(s.Baseline.Std,
-                    Math.Max(_options.AbsoluteMinStd, _options.RelativeMinStd * Math.Abs(mean)));
+                double std = _options.EffectiveStd(signal, s.Baseline.Std, mean, signalScale.GetValueOrDefault(signal));
 
                 double z = (value - mean) / std;
                 s.LastZ = z;

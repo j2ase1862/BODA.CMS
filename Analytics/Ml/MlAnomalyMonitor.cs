@@ -4,8 +4,14 @@ namespace BODA.CMS.Analytics.Ml
     public sealed record MlOptions
     {
         public static MlOptions Default { get; } = new();
-        /// <summary>임계 미달이 연속 이 횟수면 알림 (집계 단위).</summary>
-        public int Debounce { get; init; } = 3;
+        /// <summary>
+        /// 임계 미달이 연속 이 횟수면 알림 (집계 단위 = 초).
+        /// 3 → 15 (2026-12): 임계가 정상 윈도의 하위 0.5%(재학습분은 0.1%)라, 신호×축 수십 개를 매초
+        /// 채점하면 정상이어도 10분에 수십~100여 개가 임계 미달이 된다. 윈도가 9/10 겹쳐 미달이 연달아
+        /// 나오므로 3회 연속으로는 정상 운전에서도 수 분마다 알림이 났다. 15회는 한 집계의 튐이
+        /// 윈도(10초)를 다 지나간 뒤에도 이상이 이어질 때만 알린다.
+        /// </summary>
+        public int Debounce { get; init; } = 15;
         /// <summary>정상 점수가 연속 이 횟수면 해제 통지.</summary>
         public int ResolveDebounce { get; init; } = 5;
     }

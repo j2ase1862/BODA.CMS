@@ -30,6 +30,37 @@ namespace BODA.CMS.Tests
         };
 
         [Fact]
+        public void 기본_디바운스는_15회_연속_미달이다_짧은_튐은_알리지_않는다()
+        {
+            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000 });
+            var stub = new StubScorer { Value = 1.0 };
+            var ml = new MlAnomalyMonitor(stub, new MlModelInfo { Window = 3, Threshold = 0.0 }); // 기본 옵션
+            ml.Attach(cbm);
+            var alerts = new List<CbmAlert>();
+            ml.AlertRaised += alerts.Add;
+
+            int t = 0;
+            foreach (double v in new[] { 10.0, 10.1, 9.9, 10.0 }) cbm.Ingest(TorqueFrame(t++, v));
+            for (int i = 0; i < 5; i++) cbm.Ingest(TorqueFrame(t++, 10.0));
+
+            // 14회 연속 미달 — 예전(3회)이면 알림, 지금은 무음.
+            stub.Value = -0.5;
+            for (int i = 0; i < 14; i++) cbm.Ingest(TorqueFrame(t++, 10.0));
+            Assert.Empty(alerts);
+
+            // 정상 한 번 끼면 연속 횟수 초기화.
+            stub.Value = 1.0;
+            cbm.Ingest(TorqueFrame(t++, 10.0));
+            stub.Value = -0.5;
+            for (int i = 0; i < 14; i++) cbm.Ingest(TorqueFrame(t++, 10.0));
+            Assert.Empty(alerts);
+
+            // 15회째에 축당 1건.
+            cbm.Ingest(TorqueFrame(t++, 10.0));
+            Assert.Equal(6, alerts.Count(a => a.Kind == "ML 이상"));
+        }
+
+        [Fact]
         public void 피처는_평균_표준편차_RMS_최소_최대_기울기다()
         {
             // 윈도 [0,1,2,3,4]: mean=2, std=1.5811(표본), rms=2.4495, min=0, max=4, slope=1

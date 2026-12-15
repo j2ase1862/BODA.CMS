@@ -21,13 +21,13 @@ namespace BODA.CMS.Drivers.Jaka
         // 존재가 펌웨어 의존적인 신호 후보 → VendorRaw 키 (짧은 이름 = UI 라벨 열 규약)
         private static readonly (string JsonKey, string RawKey)[] RawCandidates =
         {
-            ("joint_actual_velocity", "vel_raw"),
-            ("instCurrent", "cur_raw"),
-            ("joint_current", "cur_raw"),
-            ("joint_temp", "temp_raw"),
-            ("temperature", "temp_raw"),
-            ("torqsensor", "tor_raw"),
-            ("joint_torque", "tor_raw"),
+            ("joint_actual_velocity", TelemetrySignals.RawVelocityKey),
+            ("instCurrent", TelemetrySignals.RawCurrentKey),
+            ("joint_current", TelemetrySignals.RawCurrentKey),
+            ("joint_temp", TelemetrySignals.RawTemperatureKey),
+            ("temperature", TelemetrySignals.RawTemperatureKey),
+            ("torqsensor", TelemetrySignals.RawTorqueKey),
+            ("joint_torque", TelemetrySignals.RawTorqueKey),
         };
 
         /// <summary>패킷 1건 파싱. 관절 위치가 없거나 형식 불량이면 null(스킵).</summary>

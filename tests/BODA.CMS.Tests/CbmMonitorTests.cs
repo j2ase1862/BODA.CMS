@@ -21,6 +21,9 @@ namespace BODA.CMS.Tests
             EwmaAlpha = 0.5,
             ResolveZ = 1.5,
             ResolveDebounce = 2,
+            // 이 파일의 기존 시나리오는 σ=0.1 Nm 기준선으로 z를 계산한다 — 신호별 하한(토크 0.5 Nm)은
+            // 아래 '정지 상태' 테스트에서 따로 검증하고, 여기서는 비워 z 산식을 그대로 둔다.
+            SignalMinStd = new Dictionary<string, double>(),
         };
 
         private static readonly DateTime T0 = new(2026, 7, 7, 0, 0, 0, DateTimeKind.Utc);
@@ -249,6 +252,121 @@ namespace BODA.CMS.Tests
             m.Ingest(TorqueFrame(1, 10)); // 버킷 마감
 
             Assert.True(m.Snapshot.MonitoredCount >= 6); // cur_raw 6축이 상태로 등록됨
+        }
+
+        // ── 정지 상태 오탐 회귀 (2026-12 현장: 로봇 정지 10분 후 이상탐지) ──────────────
+
+        /// <summary>엔진 기본값 그대로(신호별 하한·제외 신호 포함) + 학습만 3집계로 단축.</summary>
+        private static (CbmMonitor Monitor, List<CbmAlert> Alerts) NewDefaultMonitor()
+        {
+            var monitor = new CbmMonitor(CbmOptions.Default with { LearningAggregates = 3 });
+            var alerts = new List<CbmAlert>();
+            monitor.AlertRaised += alerts.Add;
+            return (monitor, alerts);
+        }
+
+        private static RobotTelemetryFrame CurrentFrame(int second, double amps) => new()
+        {
+            ReceivedAtUtc = T0.AddSeconds(second),
+            VendorId = "test",
+            ChannelId = "ch",
+            JointPositionDeg = new float[6],
+            MotorCurrentA = Enumerable.Repeat((float)amps, 6).ToArray(),
+        };
+
+        private static RobotTelemetryFrame ModbusFrame(int second, double tempRaw, double curRaw) => new()
+        {
+            ReceivedAtUtc = T0.AddSeconds(second),
+            VendorId = "doosan",
+            ChannelId = "modbus",
+            JointPositionDeg = new float[6],
+            VendorRaw = new Dictionary<string, double[]>
+            {
+                [TelemetrySignals.RawTemperatureKey] = Enumerable.Repeat(tempRaw, 6).ToArray(),
+                [TelemetrySignals.RawCurrentKey] = Enumerable.Repeat(curRaw, 6).ToArray(),
+            },
+        };
+
+        [Fact]
+        public void 정지_중_학습한_전류는_미세한_느린_변화로_알림을_내지_않는다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            int t = 0;
+            // 정지·유지전류 0 근처에서 완전히 평평한 기준선 → 학습 σ = 0 (예전 실효 σ 0.001 A).
+            for (; t < 4; t++) m.Ingest(CurrentFrame(t, 0.0));
+
+            // 10분 동안 0.2 A까지 서서히 변한다 (발열·마찰 변화 수준). 예전 하한이면 z≈200.
+            for (int i = 0; i < 600; i++, t++) m.Ingest(CurrentFrame(t, 0.2 * i / 600.0));
+
+            Assert.Empty(alerts);
+            Assert.All(m.DetailSnapshot, d => Assert.True(Math.Abs(d.Z) < 2.5, $"z={d.Z}"));
+        }
+
+        [Fact]
+        public void 신호별_하한이_있어도_실제_전류_급변은_잡는다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            int t = 0;
+            for (; t < 4; t++) m.Ingest(CurrentFrame(t, 0.0));
+            for (int i = 0; i < 5; i++, t++) m.Ingest(CurrentFrame(t, 0.8)); // 0.8 A 계단 → z=8
+
+            Assert.Contains(alerts, a => a.Kind == "급변" && a.Signal == TelemetrySignals.CurrentLabel);
+        }
+
+        [Fact]
+        public void 원시_온도는_CBM_감시에서_제외되고_원시_전류는_계속_감시한다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            int t = 0;
+            for (; t < 4; t++) m.Ingest(ModbusFrame(t, 31, 2739));
+
+            // 정지 웜업: 원시 온도 31 → 36 (예전엔 1카운트 = z≈3.2, 5카운트 = z≈16 으로 알람).
+            for (int i = 0; i < 120; i++, t++) m.Ingest(ModbusFrame(t, 31 + i / 20, 2739));
+
+            Assert.Empty(alerts);
+            Assert.DoesNotContain(m.DetailSnapshot, d => d.Signal == TelemetrySignals.RawTemperatureKey);
+            Assert.Contains(m.DetailSnapshot, d => d.Signal == TelemetrySignals.RawCurrentKey);
+        }
+
+        [Fact]
+        public void 실효_시그마는_신호별_하한_절대_하한_상대_하한_중_가장_큰_값이다()
+        {
+            CbmOptions o = CbmOptions.Default;
+            Assert.Equal(0.1, o.EffectiveStd(TelemetrySignals.CurrentLabel, 0, 0), precision: 10);      // 신호별
+            Assert.Equal(0.3, o.EffectiveStd(TelemetrySignals.CurrentLabel, 0, 30), precision: 10);     // 상대 1%
+            Assert.Equal(0.5, o.EffectiveStd(TelemetrySignals.CurrentLabel, 0.5, 0), precision: 10);    // 학습 σ
+            Assert.Equal(1e-3, o.EffectiveStd("미정의신호", 0, 0), precision: 10);                       // 절대
+            Assert.Equal(1.0, o.EffectiveStd(TelemetrySignals.ExternalTorqueLabel, 0, 0), precision: 10);
+            Assert.Equal(30, o.EffectiveStd(TelemetrySignals.RawCurrentKey, 0, 20, signalScale: 3000), precision: 10); // 축 규모 1%
+        }
+
+        [Fact]
+        public void 평균이_0_근처인_축은_같은_신호의_다른_축_크기를_하한_기준으로_쓴다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            // J1~J6 원시 전류: J1·J6 은 유지 전류가 거의 없고(20·10카운트), J3 은 6900카운트 — 스케일 미확정 원시값.
+            double[] hold = { 20, 2739, 6900, 1626, 1796, 10 };
+            RobotTelemetryFrame Frame(int s, double j1Offset) => new()
+            {
+                ReceivedAtUtc = T0.AddSeconds(s),
+                VendorId = "doosan",
+                ChannelId = "modbus",
+                JointPositionDeg = new float[6],
+                VendorRaw = new Dictionary<string, double[]>
+                {
+                    [TelemetrySignals.RawCurrentKey] = hold.Select((h, j) => j == 0 ? h + j1Offset : h).ToArray(),
+                },
+            };
+
+            int t = 0;
+            for (; t < 4; t++) m.Ingest(Frame(t, 0));
+            // J1 +40카운트 (J3 크기의 0.6%) — 예전 하한(1카운트·μ의 1%=0.2)이면 z=40, 지금은 하한 69 → z≈0.6.
+            for (int i = 0; i < 30; i++, t++) m.Ingest(Frame(t, 40));
+            Assert.Empty(alerts);
+
+            // J1 +400카운트 — 다른 축 크기 대비로도 뚜렷한 변화는 알람.
+            for (int i = 0; i < 5; i++, t++) m.Ingest(Frame(t, 400));
+            Assert.Contains(alerts, a => a.Kind == "급변" && a.AxisIndex == 0);
         }
     }
 }
