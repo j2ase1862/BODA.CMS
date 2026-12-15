@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-15 (42) — v0.7.9 패키징·릴리스 발행 (정지 상태 오탐 수정)
+
+- 담긴 변경: #41 — 원시 온도 감시 제외 · 신호별/축 규모 σ 하한 · ML 디바운스 15 · 재학습 분위수 0.1%.
+  **이번엔 감시 서버(Collector)도 판정이 바뀐다** — 앱만이 아니라 collector MSI 도 올려야 한다.
+- 패키징 `tools\package.ps1 -Version 0.7.9` (기준선 0.7.9 와 일치, 경고 없음). 산출물 5종.
+  각인 확인: 앱 zip `BODA.CMS.dll`·Collector zip `BODA.CMS.Analytics.dll` 의 `ProductVersion = 0.7.9+06120a3bf7a5…` = HEAD 일치(작업 트리 깨끗),
+  앱·Collector MSI `ProductVersion = 0.7.9`. 앱 zip 에 새 `tools\ml\retrain_anomaly.py`(분위수 0.001) 포함 확인.
+- 발행: `gh release create v0.7.9 --repo j2ase1862/CMS-Releases` — 5개 파일 **명시** 지정.
+  검증: API `releases/latest` = **v0.7.9**, 자산 5종 `uploaded`,
+  앱 MSI digest `sha256:3e714ecc…f83cbbd`·Collector MSI `sha256:915e1528…9e433533e` = 로컬 SHA-256 일치.
+- 보관: 예전 `D:\CMS-Releases` 는 11-26 D 드라이브 정리 뒤 남아 있지 않아 **`D:\30_Releases\CMS-Releases`** 를 새로 만들어 5종 + 릴리즈 노트 보관
+  (0.7.8 이하 로컬 사본은 없음 — GitHub 릴리스에만 있다). `dist` 의 0.7.8 산출물 삭제.
+- 기준선은 **0.7.10** 으로 올렸다(체커는 `System.Version` 숫자 비교라 0.7.10 > 0.7.9).
+
+### 릴리스 노트에 적은 것
+증상·원인 요약 · 앱과 감시 서버 **둘 다** 업데이트 · 업데이트 후 **AI 재학습 1회 + 정상 운전 중 기준선 재학습** · `SignalMinStd`/`MlDebounce` 조정 예.
+
+### 남은 확인 (현장)
+- v0.7.9 설치 → AI 재학습 → 로봇 정지 상태로 1시간 이상 두고 알림 확인. 남는 신호가 있으면 `SignalMinStd` 조정.
+- v0.7.8 → v0.7.9 인앱 [지금 설치] 자동 경로 (#35 부터 계속 미확인).
+
+---
+
 ## 2026-12-15 (41) — 정지 상태 오탐 수정 (원시 온도 제외 · σ 하한 확장 · ML 디바운스)
 
 ### 현장 증상
