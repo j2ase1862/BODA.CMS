@@ -181,9 +181,11 @@ async function refresh() {
       const cbm = c.cbm ?? {};
       const learning = cbm.phase === 'Learning';
       const health = cbm.healthScore ?? 100;
+      // 정지 중에는 부하 신호 판정을 보류한다 — 기준선은 동작 구간에서만 학습, 건강도는 마지막 동작 기준.
+      const still = cbm.stationary ? '<span title="로봇 정지 중 — 전류·토크 판정 보류(온도는 계속 감시)">정지 · 판정 보류</span> · ' : '';
       const cbmLine = learning
-        ? `학습 ${Math.round((cbm.learningProgress ?? 0) * 100)}%`
-        : `건강도 <b class="${healthClass(health)}">${health}</b>` +
+        ? still + `학습 ${Math.round((cbm.learningProgress ?? 0) * 100)}%` + (cbm.stationary ? ' (동작 시 진행)' : '')
+        : still + `건강도 <b class="${healthClass(health)}">${health}</b>` +
           (cbm.activeAlerts ? ` · 알림 ${cbm.activeAlerts} (${cbm.worst ?? ''})` : '');
       const mlLine = c.ml
         ? (c.ml.scoredWindows > 0

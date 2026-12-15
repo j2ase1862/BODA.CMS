@@ -30,9 +30,51 @@ namespace BODA.CMS.Tests
         };
 
         [Fact]
+        public void 정지_구간은_ML_윈도와_연속_횟수를_끊는다()
+        {
+            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000 }); // 정지 보류 기본 켜짐
+            var stub = new StubScorer { Value = -0.5 }; // 늘 임계 미달
+            var ml = new MlAnomalyMonitor(stub, new MlModelInfo { Window = 3, Threshold = 0.0 },
+                new MlOptions { Debounce = 3, ResolveDebounce = 2 });
+            ml.Attach(cbm);
+            var alerts = new List<CbmAlert>();
+            ml.AlertRaised += alerts.Add;
+
+            float pos = 0; // 동작이면 매초 1° 전진, 정지면 그 자리
+            RobotTelemetryFrame F(int s, bool moving)
+            {
+                if (moving) pos += 1;
+                return new()
+                {
+                    ReceivedAtUtc = T0.AddSeconds(s),
+                    VendorId = "test",
+                    ChannelId = "ch",
+                    JointPositionDeg = Enumerable.Repeat(pos, 6).ToArray(),
+                    JointTorqueNm = Enumerable.Repeat(10f, 6).ToArray(),
+                };
+            }
+
+            int t = 0;
+            for (; t < 5; t++) cbm.Ingest(F(t, moving: true)); // 기준선 학습
+            // 동작 2초 · 정지 1초 반복: 윈도(3)가 겨우 차거나 못 차고 정지에서 끊겨 미달이 3회 연속 쌓이지 않는다.
+            for (int round = 0; round < 3; round++)
+            {
+                cbm.Ingest(F(t++, moving: true));
+                cbm.Ingest(F(t++, moving: true));
+                cbm.Ingest(F(t++, moving: false));
+            }
+            Assert.Empty(alerts);
+            Assert.True(ml.Snapshot.ScoredWindows > 0);
+
+            // 연속 동작이면 디바운스(3) 후 알림.
+            for (int i = 0; i < 8; i++, t++) cbm.Ingest(F(t, moving: true));
+            Assert.Equal(6, alerts.Count(a => a.Kind == "ML 이상"));
+        }
+
+        [Fact]
         public void 기본_디바운스는_15회_연속_미달이다_짧은_튐은_알리지_않는다()
         {
-            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000 });
+            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000, HoldWhileStationary = false });
             var stub = new StubScorer { Value = 1.0 };
             var ml = new MlAnomalyMonitor(stub, new MlModelInfo { Window = 3, Threshold = 0.0 }); // 기본 옵션
             ml.Attach(cbm);
@@ -78,7 +120,7 @@ namespace BODA.CMS.Tests
         [Fact]
         public void 임계_미달이_디바운스만큼_지속되면_ML_이상_알림()
         {
-            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000 });
+            var cbm = new CbmMonitor(new CbmOptions { LearningAggregates = 3, SpikeZ = 1000, DriftZ = 1000, HoldWhileStationary = false });
             var stub = new StubScorer { Value = 1.0 };
             var info = new MlModelInfo { Window = 3, Threshold = 0.0 };
             var ml = new MlAnomalyMonitor(stub, info, new MlOptions { Debounce = 2, ResolveDebounce = 2 });

@@ -126,7 +126,20 @@ namespace BODA.CMS.Analytics.Ml
 
         private void OnAggregate(CbmAggregate agg)
         {
-            if (agg.Z is not double z) return; // 기준선 학습 중 — z가 없으면 피처도 없다
+            if (agg.Z is not double z)
+            {
+                // 기준선 학습 중이거나 정지로 판정 보류 — z가 없으면 피처도 없다. 윈도·연속 횟수를 끊어
+                // 정지 전후의 z를 한 윈도로 잇지 않는다(재학습 스크립트도 동작 구간 단위로 윈도를 만든다).
+                lock (_gate)
+                {
+                    if (_states.TryGetValue((agg.Signal, agg.Axis), out AxisState? held))
+                    {
+                        held.Window.Clear();
+                        held.OutStreak = 0;
+                    }
+                }
+                return;
+            }
 
             CbmAlert? alert = null;
             lock (_gate)

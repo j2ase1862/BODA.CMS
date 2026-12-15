@@ -9,6 +9,8 @@ namespace BODA.CMS.Analytics
     /// 신호·축별 기준선(평균/σ)을 <see cref="CbmOptions.LearningAggregates"/>개 학습 →
     /// 이후 z-점수 기반 급변(즉시값)·드리프트(EWMA) 판정, 디바운스 후 알림, 정상 복귀 시 해제 통지.
     /// 예외: 온도 신호는 웜업 드리프트가 정상이라 절대 임계로만 판정한다(<see cref="EvaluateTemperature"/>).
+    /// 동작/정지: 집계 창마다 위치 변화로 동작 여부를 판정하고, 정지 창에서는 부하 신호의 기준선 학습·판정을
+    /// 보류한다(<see cref="CbmOptions.HoldWhileStationary"/>) — 기준선은 동작 구간에서만 잡힌다.
     ///
     /// 스레드: <see cref="Ingest"/>는 드라이버 스레드에서 호출돼도 안전(내부 lock).
     /// <see cref="AlertRaised"/>는 Ingest 호출 스레드에서 발화 — UI 마샬링은 구독자 책임.
@@ -40,6 +42,14 @@ namespace BODA.CMS.Analytics
         private string _vendorId = "?";
         private string _channelId = "?";
 
+        // 동작 판정용 위치 집계 (현재 창) + 직전 창 평균 위치
+        private double[] _posMin = Array.Empty<double>();
+        private double[] _posMax = Array.Empty<double>();
+        private double[] _posSum = Array.Empty<double>();
+        private int _posN;
+        private double[]? _prevPosMean;
+        private bool _stationary;
+
         public CbmMonitor(CbmOptions? options = null) => _options = options ?? CbmOptions.Default;
 
         /// <summary>알림 발생(급변/드리프트/복귀). Ingest 호출 스레드에서 발화.</summary>
@@ -63,6 +73,8 @@ namespace BODA.CMS.Analytics
                 if (_currentBucket != default && bucket != _currentBucket)
                     (alerts, aggregates) = EvaluateBucket(frame.ReceivedAtUtc);
                 _currentBucket = bucket;
+
+                AccumulatePosition(frame.JointPositionDeg);
 
                 foreach ((string label, double[] values, _) in TelemetrySignals.Enumerate(frame))
                 {
@@ -91,8 +103,8 @@ namespace BODA.CMS.Analytics
                     if (_states.Count == 0)
                     {
                         return _evaluatedOnce
-                            ? new CbmSnapshot(CbmPhase.Monitoring, 1, 100, 0, 0, "감시 신호 없음")
-                            : new CbmSnapshot(CbmPhase.Learning, 0, 100, 0, 0, null);
+                            ? new CbmSnapshot(CbmPhase.Monitoring, 1, 100, 0, 0, "감시 신호 없음", _stationary)
+                            : new CbmSnapshot(CbmPhase.Learning, 0, 100, 0, 0, null, _stationary);
                     }
 
                     double progress = _states.Values.Average(s =>
@@ -100,7 +112,7 @@ namespace BODA.CMS.Analytics
                     bool allLearned = _states.Values.All(s => s.IsLearned(_options));
 
                     if (!allLearned)
-                        return new CbmSnapshot(CbmPhase.Learning, progress, 100, 0, _states.Count, null);
+                        return new CbmSnapshot(CbmPhase.Learning, progress, 100, 0, _states.Count, null, _stationary);
 
                     double worstZ = 0;
                     string? worst = null;
@@ -118,7 +130,7 @@ namespace BODA.CMS.Analytics
 
                     // 건강도 휴리스틱: z≤1 → 100점, z≥5 → 0점 (선형).
                     int score = worstZ <= 1 ? 100 : (int)Math.Max(0, Math.Round(100 - 25 * (worstZ - 1)));
-                    return new CbmSnapshot(CbmPhase.Monitoring, 1, score, active, _states.Count, worst);
+                    return new CbmSnapshot(CbmPhase.Monitoring, 1, score, active, _states.Count, worst, _stationary);
                 }
             }
         }
@@ -135,6 +147,9 @@ namespace BODA.CMS.Analytics
                 _accum.Clear();
                 _currentBucket = default;
                 _evaluatedOnce = false;
+                _posN = 0;
+                _prevPosMean = null;
+                _stationary = false;
             }
         }
 
@@ -170,6 +185,8 @@ namespace BODA.CMS.Analytics
             var alerts = new List<CbmAlert>();
             var aggregates = new List<CbmAggregate>();
             _evaluatedOnce = true;
+            _stationary = !EvaluateMotion();
+            bool hold = _stationary && _options.HoldWhileStationary;
 
             // 신호 규모: 같은 신호의 학습 완료 축들 중 최대 |기준선 평균| — 0 근처 축의 σ 하한 근거
             // (CbmOptions.AxisScaleRelativeMinStd). 기준선은 학습 후 고정이라 값도 사실상 고정이다.
@@ -185,6 +202,15 @@ namespace BODA.CMS.Analytics
 
                 if (!_states.TryGetValue((signal, axis), out AxisState? s))
                     _states[(signal, axis)] = s = new AxisState();
+
+                // 정지: 부하 신호는 기준선 학습·판정 보류 (온도는 계속). 연속 횟수는 끊고,
+                // z 없는 집계를 내보내 ML 윈도도 끊는다 — 정지 전후 값을 한 윈도·한 디바운스로 잇지 않게.
+                if (hold && signal != TelemetrySignals.TemperatureLabel)
+                {
+                    s.SpikeStreak = s.DriftStreak = s.NormalStreak = 0;
+                    aggregates.Add(new CbmAggregate(_vendorId, _channelId, signal, axis, value, null));
+                    continue;
+                }
 
                 if (!s.IsLearned(_options))
                 {
@@ -305,6 +331,49 @@ namespace BODA.CMS.Analytics
                 }
             }
             else s.NormalStreak = 0;
+        }
+
+        /// <summary>현재 창 위치 집계에 프레임 위치를 더한다.</summary>
+        private void AccumulatePosition(float[]? pos)
+        {
+            if (pos is not { Length: > 0 }) return;
+            if (_posN == 0 || _posSum.Length != pos.Length)
+            {
+                _posMin = new double[pos.Length];
+                _posMax = new double[pos.Length];
+                _posSum = new double[pos.Length];
+                for (int i = 0; i < pos.Length; i++) _posMin[i] = _posMax[i] = pos[i];
+                _posN = 0;
+            }
+            for (int i = 0; i < pos.Length; i++)
+            {
+                double v = pos[i];
+                if (v < _posMin[i]) _posMin[i] = v;
+                if (v > _posMax[i]) _posMax[i] = v;
+                _posSum[i] += v;
+            }
+            _posN++;
+        }
+
+        /// <summary>
+        /// 직전 창의 동작 여부: 어느 축이든 창 안 위치 범위 또는 직전 창 대비 평균 이동이 임계 이상이면 동작.
+        /// (재학습 스크립트 motion_flags 와 같은 규칙.) 위치가 없으면 판정할 수 없어 동작으로 본다 — 예전 동작 유지.
+        /// </summary>
+        private bool EvaluateMotion()
+        {
+            if (_posN == 0) return true;
+            double thr = _options.MotionThresholdDeg;
+            var mean = new double[_posSum.Length];
+            bool moving = false;
+            for (int i = 0; i < mean.Length; i++)
+            {
+                mean[i] = _posSum[i] / _posN;
+                if (_posMax[i] - _posMin[i] >= thr) moving = true;
+                if (_prevPosMean is { } prev && prev.Length == mean.Length && Math.Abs(mean[i] - prev[i]) >= thr) moving = true;
+            }
+            _prevPosMean = mean;
+            _posN = 0;
+            return moving;
         }
 
         private CbmAlert NewAlert(DateTime atUtc, string signal, int axis, CbmSeverity severity,

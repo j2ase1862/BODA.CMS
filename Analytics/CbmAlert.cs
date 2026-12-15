@@ -47,5 +47,6 @@ namespace BODA.CMS.Analytics
         int HealthScore,           // 0..100 — 최악 |z| 기반 휴리스틱 (z≤1 → 100, z≥5 → 0)
         int ActiveAlertCount,
         int MonitoredCount,        // 감시 중인 신호·축 수
-        string? WorstDescription); // 예: "J3 전류A z=4.2"
+        string? WorstDescription,  // 예: "J3 전류A z=4.2"
+        bool Stationary = false);  // 최근 집계 창이 정지 — 부하 신호 판정 보류 중 (CbmOptions.HoldWhileStationary)
 }

@@ -185,6 +185,7 @@ namespace BODA.CMS.Collector.Dashboard
                                 healthScore = cbm.HealthScore,
                                 activeAlerts = cbm.ActiveAlertCount,
                                 worst = cbm.WorstDescription,
+                                stationary = cbm.Stationary,
                             },
                             ml = ml is null ? null : new
                             {

@@ -24,6 +24,8 @@ namespace BODA.CMS.Tests
             // 이 파일의 기존 시나리오는 σ=0.1 Nm 기준선으로 z를 계산한다 — 신호별 하한(토크 0.5 Nm)은
             // 아래 '정지 상태' 테스트에서 따로 검증하고, 여기서는 비워 z 산식을 그대로 둔다.
             SignalMinStd = new Dictionary<string, double>(),
+            // 이 파일의 기존 시나리오는 위치 고정(정지) 프레임으로 z 산식을 검증한다 — 정지 보류는 아래에서 따로.
+            HoldWhileStationary = false,
         };
 
         private static readonly DateTime T0 = new(2026, 7, 7, 0, 0, 0, DateTimeKind.Utc);
@@ -265,12 +267,15 @@ namespace BODA.CMS.Tests
             return (monitor, alerts);
         }
 
-        private static RobotTelemetryFrame CurrentFrame(int second, double amps) => new()
+        /// <summary>동작 중 위치 — 매초 1°씩 이동(창 간 평균 이동 ≥ 임계).</summary>
+        private static float[] Moving(int second) => Enumerable.Repeat((float)second, 6).ToArray();
+
+        private static RobotTelemetryFrame CurrentFrame(int second, double amps, bool moving = true) => new()
         {
             ReceivedAtUtc = T0.AddSeconds(second),
             VendorId = "test",
             ChannelId = "ch",
-            JointPositionDeg = new float[6],
+            JointPositionDeg = moving ? Moving(second) : new float[6],
             MotorCurrentA = Enumerable.Repeat((float)amps, 6).ToArray(),
         };
 
@@ -279,7 +284,7 @@ namespace BODA.CMS.Tests
             ReceivedAtUtc = T0.AddSeconds(second),
             VendorId = "doosan",
             ChannelId = "modbus",
-            JointPositionDeg = new float[6],
+            JointPositionDeg = Moving(second),
             VendorRaw = new Dictionary<string, double[]>
             {
                 [TelemetrySignals.RawTemperatureKey] = Enumerable.Repeat(tempRaw, 6).ToArray(),
@@ -288,11 +293,11 @@ namespace BODA.CMS.Tests
         };
 
         [Fact]
-        public void 정지_중_학습한_전류는_미세한_느린_변화로_알림을_내지_않는다()
+        public void 평평한_기준선의_전류는_미세한_느린_변화로_알림을_내지_않는다()
         {
             (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
             int t = 0;
-            // 정지·유지전류 0 근처에서 완전히 평평한 기준선 → 학습 σ = 0 (예전 실효 σ 0.001 A).
+            // 유지전류 0 근처에서 완전히 평평한 기준선(유지 토크 없는 축) → 학습 σ = 0 (예전 실효 σ 0.001 A).
             for (; t < 4; t++) m.Ingest(CurrentFrame(t, 0.0));
 
             // 10분 동안 0.2 A까지 서서히 변한다 (발열·마찰 변화 수준). 예전 하한이면 z≈200.
@@ -351,7 +356,7 @@ namespace BODA.CMS.Tests
                 ReceivedAtUtc = T0.AddSeconds(s),
                 VendorId = "doosan",
                 ChannelId = "modbus",
-                JointPositionDeg = new float[6],
+                JointPositionDeg = Moving(s),
                 VendorRaw = new Dictionary<string, double[]>
                 {
                     [TelemetrySignals.RawCurrentKey] = hold.Select((h, j) => j == 0 ? h + j1Offset : h).ToArray(),
@@ -367,6 +372,107 @@ namespace BODA.CMS.Tests
             // J1 +400카운트 — 다른 축 크기 대비로도 뚜렷한 변화는 알람.
             for (int i = 0; i < 5; i++, t++) m.Ingest(Frame(t, 400));
             Assert.Contains(alerts, a => a.Kind == "급변" && a.AxisIndex == 0);
+        }
+
+        // ── 정지/동작 구분 (2026-12: 정지 중 학습한 기준선 · 서보오프 유지전류 변화) ─────────────
+
+        [Fact]
+        public void 정지_구간은_기준선_학습에_쓰지_않고_판정도_보류한다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            int t = 0;
+
+            // 시작부터 20초 정지(서보오프 — 유지전류 0): 학습이 진행되지 않는다.
+            for (; t < 20; t++) m.Ingest(CurrentFrame(t, 0.0, moving: false));
+            Assert.True(m.Snapshot.Stationary);
+            Assert.Equal(CbmPhase.Learning, m.Snapshot.Phase);
+            Assert.All(m.DetailSnapshot, d => Assert.False(d.Learned));
+
+            // 가동(유지전류 3 A): 동작 창으로만 기준선을 잡는다 — 예전엔 정지 0 A 로 잡혀 z 수천이 났다.
+            for (int i = 0; i < 6; i++, t++) m.Ingest(CurrentFrame(t, 3.0));
+            Assert.False(m.Snapshot.Stationary);
+            Assert.Equal(CbmPhase.Monitoring, m.Snapshot.Phase);
+            Assert.Empty(alerts);
+
+            // 다시 정지·서보오프 60초 (3 A → 0 A): 판정 보류 — 알림 없음.
+            for (int i = 0; i < 60; i++, t++) m.Ingest(CurrentFrame(t, 0.0, moving: false));
+            Assert.True(m.Snapshot.Stationary);
+            Assert.Empty(alerts);
+
+            // 재가동: 정상 3 A 는 무음, 실제 급변(4.5 A)은 잡는다.
+            for (int i = 0; i < 10; i++, t++) m.Ingest(CurrentFrame(t, 3.0));
+            Assert.Empty(alerts);
+            for (int i = 0; i < 5; i++, t++) m.Ingest(CurrentFrame(t, 4.5));
+            Assert.Contains(alerts, a => a.Kind == "급변" && a.Signal == TelemetrySignals.CurrentLabel);
+        }
+
+        [Fact]
+        public void 정지_중에도_온도는_판정한다()
+        {
+            (CbmMonitor m, List<CbmAlert> alerts) = NewDefaultMonitor();
+            RobotTelemetryFrame F(int s, double temp, bool moving) => new()
+            {
+                ReceivedAtUtc = T0.AddSeconds(s),
+                VendorId = "test",
+                ChannelId = "ch",
+                JointPositionDeg = moving ? Moving(s) : new float[6],
+                MotorCurrentA = Enumerable.Repeat(3f, 6).ToArray(),
+                TemperatureC = Enumerable.Repeat((float)temp, 6).ToArray(),
+            };
+            int t = 0;
+            for (; t < 6; t++) m.Ingest(F(t, 30, moving: true));
+            for (int i = 0; i < 6; i++, t++) m.Ingest(F(t, 80, moving: false)); // 정지 중 과열
+
+            Assert.True(m.Snapshot.Stationary);
+            Assert.Contains(alerts, a => a.Kind == "과열");
+            Assert.DoesNotContain(alerts, a => a.Signal == TelemetrySignals.CurrentLabel);
+        }
+
+        [Fact]
+        public void 정지_보류를_끄면_예전처럼_정지_중에도_판정한다()
+        {
+            var m = new CbmMonitor(CbmOptions.Default with { LearningAggregates = 3, HoldWhileStationary = false });
+            var alerts = new List<CbmAlert>();
+            m.AlertRaised += alerts.Add;
+            int t = 0;
+            for (; t < 4; t++) m.Ingest(CurrentFrame(t, 3.0, moving: false));
+            for (int i = 0; i < 5; i++, t++) m.Ingest(CurrentFrame(t, 0.0, moving: false));
+
+            Assert.True(m.Snapshot.Stationary);           // 정지로 인식은 하지만
+            Assert.Contains(alerts, a => a.Kind == "급변"); // 보류하지 않고 예전처럼 판정
+        }
+
+        [Fact]
+        public void 동작은_창_안_위치_범위나_창_간_평균_이동이_임계_이상일_때다()
+        {
+            (CbmMonitor m, _) = NewDefaultMonitor();
+            int bucket = 0;
+            // 10Hz 프레임 10개 = 1초 창 1개. 창 마감은 다음 창 첫 프레임에서 일어난다.
+            void Window(Func<int, float> posAt)
+            {
+                for (int k = 0; k < 10; k++)
+                    m.Ingest(new RobotTelemetryFrame
+                    {
+                        ReceivedAtUtc = T0.AddSeconds(bucket).AddMilliseconds(k * 100),
+                        VendorId = "test",
+                        ChannelId = "ch",
+                        JointPositionDeg = new[] { posAt(k), 0, 0, 0, 0, 0 },
+                        MotorCurrentA = new float[6],
+                    });
+                bucket++;
+            }
+
+            Window(_ => 0f);              // 창0: 고정
+            Window(_ => 0.1f);            // 창1: 0.1° 깜빡임(Modbus 1카운트) → 창0 마감: 정지
+            Assert.True(m.Snapshot.Stationary);
+            Window(k => k * 0.05f);       // 창2: 0→0.45° 램프 → 창1 마감: 평균 이동 0.1 < 0.2 → 정지
+            Assert.True(m.Snapshot.Stationary);
+            Window(_ => 5f);              // 창3 → 창2 마감: 창 안 범위 0.45 ≥ 0.2 → 동작
+            Assert.False(m.Snapshot.Stationary);
+            Window(_ => 5f);              // 창4 → 창3 마감: 평균 0.225 → 5 이동 → 동작
+            Assert.False(m.Snapshot.Stationary);
+            Window(_ => 5f);              // 창5 → 창4 마감: 고정 → 정지
+            Assert.True(m.Snapshot.Stationary);
         }
     }
 }

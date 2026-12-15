@@ -45,6 +45,13 @@ namespace BODA.CMS.Collector
         /// <summary>ML 알림 디바운스(연속 임계 미달 초) 재정의. 미설정 시 엔진 기본(15).</summary>
         public int? MlDebounce { get; set; }
 
+        /// <summary>동작 판정 임계(°) 재정의 — 1초 창에서 어느 축이든 이만큼 움직이면 "동작". 미설정 시 엔진 기본(0.2).
+        /// ⚠ 바꾸면 AI 재학습 시 --motion-threshold 도 같은 값이어야 한다.</summary>
+        public double? MotionThresholdDeg { get; set; }
+
+        /// <summary>정지 중 부하 신호 판정 보류 여부. 미설정 시 엔진 기본(true). false 면 예전처럼 정지·동작 구분 없이 판정.</summary>
+        public bool? HoldWhileStationary { get; set; }
+
         /// <summary>유효 학습창(초): 직접 지정 > 사이클×횟수 > 기본 60. 하한 30초 (집계 1초 = 1건).</summary>
         public int EffectiveLearningSeconds()
         {
@@ -58,6 +65,8 @@ namespace BODA.CMS.Collector
             CbmOptions o = CbmOptions.Default with { LearningAggregates = EffectiveLearningSeconds() };
             if (TemperatureWarnCelsius is { } warn) o = o with { TemperatureWarnC = warn };
             if (TemperatureAlarmCelsius is { } alarm) o = o with { TemperatureAlarmC = alarm };
+            if (MotionThresholdDeg is > 0 and var motion) o = o with { MotionThresholdDeg = motion };
+            if (HoldWhileStationary is { } hold) o = o with { HoldWhileStationary = hold };
             if (SignalMinStd is { Count: > 0 } overrides)
             {
                 var merged = new Dictionary<string, double>(CbmOptions.DefaultSignalMinStd);

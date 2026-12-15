@@ -363,18 +363,22 @@ namespace BODA.CMS.ViewModels
 
         private void UpdateCbmChip(CbmSnapshot s)
         {
+            // 정지 중에는 부하 신호 판정 보류 — 기준선은 동작 구간에서만 학습, 건강도는 마지막 동작 기준 유지.
+            string still = s.Stationary ? "정지 · 판정 보류 · " : "";
             if (s.Phase == CbmPhase.Learning)
             {
-                CbmText = $"CBM 학습 {s.LearningProgress:P0}";
+                CbmText = s.Stationary
+                    ? $"{still}CBM 학습 {s.LearningProgress:P0} (동작 시 진행)"
+                    : $"CBM 학습 {s.LearningProgress:P0}";
                 CbmBrush = Theme.Muted;
                 HealthScore = 100;
                 return;
             }
 
             HealthScore = s.HealthScore;
-            CbmText = s.ActiveAlertCount > 0
+            CbmText = still + (s.ActiveAlertCount > 0
                 ? $"건강도 {s.HealthScore} · 알림 {s.ActiveAlertCount} ({s.WorstDescription})"
-                : $"건강도 {s.HealthScore}";
+                : $"건강도 {s.HealthScore}");
             CbmBrush = s.HealthScore >= 80 ? Theme.Ok
                      : s.HealthScore >= 50 ? Theme.Warn
                      : Theme.Bad;
