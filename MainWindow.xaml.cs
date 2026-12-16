@@ -144,14 +144,14 @@ namespace BODA.CMS
             _retrainWindow.Show();
         }
 
-        // 다크 테마(Themes/Theme.xaml)에 맞춰 OS 타이틀바도 어둡게 — Win10 1809+/Win11.
-        // 미지원 OS 에서는 조용히 무시된다(밝은 타이틀바로 동작).
+        // 라이트 테마(Themes/Theme.xaml) — OS 타이틀바도 밝게(다크 모드 끔). v0.7.12 까지는 다크 테마라 켜 두었다.
+        // 미지원 OS 에서는 조용히 무시된다.
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
             var handle = new WindowInteropHelper(this).Handle;
-            int on = 1;
-            _ = DwmSetWindowAttribute(handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref on, sizeof(int));
+            int off = 0;
+            _ = DwmSetWindowAttribute(handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref off, sizeof(int));
 
             // 기본 크기(1220×1020)가 화면 작업 영역보다 크면 맞춰 줄인다 (노트북·저해상도 현장 PC).
             if (Height > SystemParameters.WorkArea.Height) Height = SystemParameters.WorkArea.Height - 8;

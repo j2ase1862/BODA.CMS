@@ -3,56 +3,68 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:helix="http://helix-toolkit.org/wpf">
     <!-- 로봇 상태 뷰: 3D 로봇(관절 = CBM 상태 색, 자세 = 실시간 관절 각도) + 축×신호 z 히트맵 + 축별 추세.
-         갱신은 코드비하인드의 5Hz UI 타이머 — 판독 표·차트와 동일한 저사양 배려 주기. -->
-    <Grid Margin="10,8">
+         갱신은 코드비하인드의 5Hz UI 타이머 — 판독 표·차트와 동일한 저사양 배려 주기.
+         배치는 폭에 따라 코드에서 바꾼다(ApplyLayout): 넓으면 3D | 히트맵·추세 좌우, 좁으면(채널 나란히 보기) 위아래.
+         3D 는 남는 높이를 채운다 — 카드가 화면 높이를 나눠 갖기 때문. -->
+    <Grid x:Name="LayoutRoot" Margin="8">
         <Grid.ColumnDefinitions>
-            <!-- 3D : 히트맵/추세 = 1 : 2 비율로 창 폭에 따라 함께 늘어난다 (3D 최소 300) -->
-            <ColumnDefinition Width="1*" MinWidth="300" />
-            <ColumnDefinition Width="2*" />
+            <ColumnDefinition x:Name="Col3D" Width="*" />
+            <ColumnDefinition x:Name="ColInfo" Width="0" />
         </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="Row3D" Height="*" MinHeight="150" />
+            <RowDefinition x:Name="RowInfo" Height="Auto" />
+        </Grid.RowDefinitions>
 
-        <Grid Grid.Column="0" VerticalAlignment="Center">
+        <Grid x:Name="ThreeDPanel">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <!-- 뷰포트는 고정 높이 — 패널 높이가 내용(히트맵·추세선)에 따라 자동일 때 기준점 -->
-            <helix:HelixViewport3D x:Name="Viewport" Height="235"
-                                   ShowViewCube="False" ShowCoordinateSystem="False"
-                                   ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
-                                   RotateAroundMouseDownPoint="False"
-                                   CameraRotationMode="Turntable"
-                                   Background="Transparent">
-                <helix:HelixViewport3D.Camera>
-                    <PerspectiveCamera Position="0.95,0.62,0.95"
-                                       LookDirection="-0.95,-0.30,-0.95"
-                                       UpDirection="0,1,0" FieldOfView="38" />
-                </helix:HelixViewport3D.Camera>
-                <helix:DefaultLights />
-            </helix:HelixViewport3D>
-            <TextBlock Grid.Row="1" Foreground="#5A6470" FontSize="11" Margin="4,2,0,0"
+            <!-- 흰 로봇 팔이 보이도록 회색 단계 배경 -->
+            <Border CornerRadius="4" Background="{StaticResource ViewportBrush}">
+                <helix:HelixViewport3D x:Name="Viewport"
+                                       ShowViewCube="False" ShowCoordinateSystem="False"
+                                       ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
+                                       RotateAroundMouseDownPoint="False"
+                                       CameraRotationMode="Turntable"
+                                       Background="Transparent">
+                    <helix:HelixViewport3D.Camera>
+                        <PerspectiveCamera Position="0.95,0.62,0.95"
+                                           LookDirection="-0.95,-0.30,-0.95"
+                                           UpDirection="0,1,0" FieldOfView="38" />
+                    </helix:HelixViewport3D.Camera>
+                    <helix:DefaultLights />
+                </helix:HelixViewport3D>
+            </Border>
+            <TextBlock Grid.Row="1" Foreground="#5E6A78" FontSize="11" Margin="2,4,0,0"
                        Text="관절 색 = 기준선 이탈 상태 · 드래그 회전 / 휠 확대" />
         </Grid>
 
-        <Grid Grid.Column="1" Margin="14,0,4,0">
+        <!-- 히트맵·추세: 세로로 쌓거나(좌우 배치·좁은 칸) 나란히(위아래 배치에서 폭이 넉넉할 때) — ApplyLayout -->
+        <Grid x:Name="InfoPanel" Grid.Row="1" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="InfoColA" Width="*" />
+                <ColumnDefinition x:Name="InfoColB" Width="0" />
+            </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="기준선 이탈 (z)" Foreground="#8A93A0" FontSize="11.5"
+            <TextBlock Grid.Row="0" x:Name="HeatHeader" Text="기준선 이탈 (z)" Foreground="#5E6A78" FontSize="11.5"
                        FontWeight="SemiBold" Margin="0,0,0,6" />
-            <!-- 히트맵은 창 폭에 따라 늘어나되 상한(코드에서 축 수×96) 안에서 왼쪽 정렬 — 왼쪽 열이 상한, 오른쪽 열은 여백 -->
-            <Grid Grid.Row="1">
+            <!-- 히트맵은 칸 폭을 채우되 상한(코드에서 축 수×96) 안에서 왼쪽 정렬 -->
+            <Grid Grid.Row="1" x:Name="HeatHost" VerticalAlignment="Top">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="HeatColumn" Width="*" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Grid Grid.Column="0" x:Name="Heat" />
             </Grid>
-            <TextBlock Grid.Row="2" x:Name="SparkHeader" Foreground="#8A93A0" FontSize="11.5"
-                       FontWeight="SemiBold" Margin="0,12,0,4" Text="축별 추세 (최근 30초)" />
+            <TextBlock Grid.Row="2" x:Name="SparkHeader" Foreground="#5E6A78" FontSize="11.5"
+                       FontWeight="SemiBold" Margin="0,10,0,4" Text="축별 추세 (최근 30초)" />
             <StackPanel Grid.Row="3" x:Name="Sparks" />
         </Grid>
     </Grid>

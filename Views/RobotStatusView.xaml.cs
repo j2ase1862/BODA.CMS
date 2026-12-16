@@ -27,23 +27,23 @@ namespace BODA.CMS.Views
         private const int MaxAxes = 6;
         private const int SparkCapacity = 150; // 5Hz × 30초
 
-        private static readonly Brush WarnBrush = Frozen("#E0A836");
-        private static readonly Brush BadBrush = Frozen("#E06C6C");
-        private static readonly Brush NeutralCell = Frozen("#232A32");
-        private static readonly Brush DimWarnCell = Frozen("#6E5A24");
-        private static readonly Brush LabelBrush = Frozen("#8A93A0");
+        private static readonly Brush WarnBrush = Frozen("#D98A00");
+        private static readonly Brush BadBrush = Frozen("#D2453A");
+        private static readonly Brush NeutralCell = Frozen("#E3E7EC");
+        private static readonly Brush DimWarnCell = Frozen("#F2DDAE");
+        private static readonly Brush LabelBrush = Frozen("#5E6A78");
         // 차트(ScottPlot Category10)와 동일한 축 색.
         private static readonly Brush[] AxisBrushes =
             new[] { "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B" }
                 .Select(Frozen).ToArray();
 
         // 3D 재질 — 상태별로 미리 만들어 참조만 교체한다 (같은 참조 재대입은 WPF no-op).
-        private static readonly Material ArmMaterial = MakeMaterial("#DCE4EE", emissive: null);
-        private static readonly Material DarkMaterial = MakeMaterial("#39434F", emissive: null);
-        private static readonly Material OkMaterial = MakeMaterial("#3AA97C", "#123526");
-        private static readonly Material WarnMaterial = MakeMaterial("#E0A836", "#4A3608");
-        private static readonly Material BadMaterial = MakeMaterial("#E06C6C", "#571F1F");
-        private static readonly Material MutedMaterial = MakeMaterial("#5A6470", emissive: null);
+        private static readonly Material ArmMaterial = MakeMaterial("#F4F6F8", emissive: null);
+        private static readonly Material DarkMaterial = MakeMaterial("#4A5563", emissive: null);
+        private static readonly Material OkMaterial = MakeMaterial("#2E9E5B", "#0E2A1A");
+        private static readonly Material WarnMaterial = MakeMaterial("#D98A00", "#3A2600");
+        private static readonly Material BadMaterial = MakeMaterial("#D2453A", "#4A1410");
+        private static readonly Material MutedMaterial = MakeMaterial("#7A8592", emissive: null);
 
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
@@ -116,17 +116,84 @@ namespace BODA.CMS.Views
         {
             InitializeComponent();
             BuildRobot(DefaultProfile.Wrist);
-            // 뷰포트 높이를 폭에 비례(300:235)시켜 창이 넓어져도 화면비가 유지되게 — WPF PerspectiveCamera 의
-            // FieldOfView 는 '수평' 화각이라 폭만 늘면 세로 화각이 줄어 로봇 위가 잘린다. 상한 420.
-            Viewport.SizeChanged += (_, _) =>
-            {
-                double h = Math.Clamp(Viewport.ActualWidth * 235.0 / 300.0, 235, 420);
-                if (Math.Abs(Viewport.Height - h) > 1) Viewport.Height = h;
-            };
+            // 3D 는 칸을 꽉 채운다(카드가 화면 높이를 나눠 가짐). WPF PerspectiveCamera 의 FieldOfView 는 '수평' 화각이라
+            // 칸이 납작해지면 세로 화각이 줄어 로봇 위가 잘린다 — 세로 화각을 고정하도록 수평 화각을 화면비로 다시 계산.
+            Viewport.SizeChanged += (_, _) => FitFieldOfView();
+            SizeChanged += (_, e) => ApplyLayout(e.NewSize);
             for (int i = 0; i < MaxAxes; i++) _sparkData[i] = new List<double>(SparkCapacity);
             _timer.Tick += (_, _) => OnTick();
             Loaded += (_, _) => _timer.Start();
             Unloaded += (_, _) => _timer.Stop();
+        }
+
+        /// <summary>
+        /// 좌우 배치 조건 — 폭이 충분하고(≥980) 납작할 때(폭 ≥ 높이×1.5). 채널 하나가 화면 폭을 다 쓰면 좌우,
+        /// 채널 둘이 나란히면 칸이 세로로 길어 위아래(3D 를 크게, 히트맵·추세를 아래에).
+        /// </summary>
+        internal const double WideLayoutMinWidth = 980;
+        internal const double WideLayoutMinAspect = 1.5;
+
+        internal static bool IsWideLayout(Size size) =>
+            size.Width >= WideLayoutMinWidth && size.Width >= size.Height * WideLayoutMinAspect;
+        /// <summary>
+        /// 세로 화각 — 팔을 든 자세에서도 로봇 위가 잘리지 않게 여유를 둔 값(v0.7.12 까지는 300:235 · 수평 38° ≈ 세로 30°로
+        /// 위가 잘리곤 했다).
+        /// </summary>
+        private const double VerticalFovDeg = 36;
+        /// <summary>위아래 배치에서 이 폭 이상이면 히트맵과 추세선을 나란히 — 3D 에 높이를 더 준다.</summary>
+        internal const double SplitInfoMinWidth = 600;
+        private (bool Wide, bool Split)? _layout;
+
+        private void ApplyLayout(Size size)
+        {
+            bool wide = IsWideLayout(size);
+            bool split = !wide && size.Width >= SplitInfoMinWidth;
+            if (_layout == (wide, split)) return;
+            _layout = (wide, split);
+            ArrangeInfo(split);
+            if (wide)
+            {
+                Col3D.Width = new GridLength(1, GridUnitType.Star);
+                Col3D.MinWidth = 280;
+                ColInfo.Width = new GridLength(2, GridUnitType.Star);
+                RowInfo.Height = new GridLength(0);
+                Grid.SetRow(InfoPanel, 0);
+                Grid.SetColumn(InfoPanel, 1);
+                InfoPanel.Margin = new Thickness(14, 0, 4, 0);
+                InfoPanel.VerticalAlignment = VerticalAlignment.Center;
+            }
+            else
+            {
+                Col3D.Width = new GridLength(1, GridUnitType.Star);
+                Col3D.MinWidth = 0;
+                ColInfo.Width = new GridLength(0);
+                RowInfo.Height = GridLength.Auto;
+                Grid.SetRow(InfoPanel, 1);
+                Grid.SetColumn(InfoPanel, 0);
+                InfoPanel.Margin = new Thickness(0, 10, 0, 0);
+                InfoPanel.VerticalAlignment = VerticalAlignment.Top;
+            }
+        }
+
+        /// <summary>히트맵(왼쪽)·추세선(오른쪽) 나란히 또는 위아래로.</summary>
+        private void ArrangeInfo(bool split)
+        {
+            InfoColB.Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            Grid.SetColumn(SparkHeader, split ? 1 : 0);
+            Grid.SetColumn(Sparks, split ? 1 : 0);
+            Grid.SetRow(SparkHeader, split ? 0 : 2);
+            Grid.SetRow(Sparks, split ? 1 : 3);
+            SparkHeader.Margin = split ? new Thickness(18, 0, 0, 6) : new Thickness(0, 10, 0, 4);
+            Sparks.Margin = split ? new Thickness(18, 0, 0, 0) : new Thickness(0);
+        }
+
+        private void FitFieldOfView()
+        {
+            if (Viewport.Camera is not PerspectiveCamera cam || Viewport.ActualHeight < 1) return;
+            double aspect = Viewport.ActualWidth / Viewport.ActualHeight;
+            double half = Math.Tan(VerticalFovDeg * Math.PI / 360.0) * aspect;
+            double fov = Math.Clamp(2 * Math.Atan(half) * 180.0 / Math.PI, 45, 120); // 좁고 긴 칸에서도 최소 45°
+            if (Math.Abs(cam.FieldOfView - fov) > 0.5) cam.FieldOfView = fov;
         }
 
         private TelemetrySourceViewModel? Vm => DataContext as TelemetrySourceViewModel;
@@ -234,7 +301,7 @@ namespace BODA.CMS.Views
 
             // 바닥 원판 + 받침대 (정적)
             root.Children.Add(Cylinder(new Point3D(0, -0.006, 0), new Point3D(0, 0, 0), 0.33,
-                MakeMaterial("#1A2129", null)));
+                MakeMaterial("#AEB6C0", null)));
             root.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.06, 0), 0.085, DarkMaterial));
 
             // 팔 부분은 UR(UR5e ×0.62 축소)과 대조한 것: J1 수직, J2·J3 평행 피치(로컬 Z). 손목(J4~J6)은 벤더별 빌더.
@@ -393,8 +460,9 @@ namespace BODA.CMS.Views
             for (int a = 0; a < axisCount; a++)
                 Heat.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 32, MaxWidth = 96 });
             HeatColumn.MaxWidth = 64 + 96 * axisCount;
-            Heat.RowDefinitions.Add(new RowDefinition());
-            foreach (string _ in signals) Heat.RowDefinitions.Add(new RowDefinition());
+            // 행은 내용 높이(Auto) — 옆에 놓인 추세선이 더 길어도 히트맵 행이 늘어나지 않게
+            Heat.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            foreach (string _ in signals) Heat.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             for (int a = 0; a < axisCount; a++)
             {
@@ -470,8 +538,8 @@ namespace BODA.CMS.Views
 
                 double min = buf.Min(), max = buf.Max();
                 double span = Math.Max(max - min, 1e-6);
-                // 폭은 레이아웃이 준 실제 폭(창 크기에 따라 늘어남) — 첫 틱(레이아웃 전)은 기본값
-                double w = _sparkLines[i].ActualWidth > 1 ? _sparkLines[i].ActualWidth : 190;
+                // 폭은 추세선 칸의 실제 폭(라벨 26px 제외) — 선 자신의 폭을 쓰면 첫 값(190)에 고정된다
+                double w = Sparks.ActualWidth > 60 ? Sparks.ActualWidth - 28 : 190;
                 const double h = 15;
 
                 var pts = new PointCollection();

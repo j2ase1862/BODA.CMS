@@ -5,43 +5,57 @@
 <title>BODA.CMS — 협동로봇 상태 대시보드</title>
 <link rel="icon" href="favicon.ico">
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; padding: 24px; background: #14171b; color: #d6e1ec;
+  /* 라이트 산업용 — 모니터 앱(Themes/Theme.xaml · Mvvm/Theme.cs)과 같은 팔레트.
+     강조 파랑은 선택 표시에만, 초록·주황·빨강은 상태 전용. */
+  :root {
+    color-scheme: light;
+    --bg: #eceff3; --card: #ffffff; --border: #d3d9e0; --hairline: #c2cad4; --inset: #f5f7fa;
+    --text: #1c2530; --muted: #5e6a78; --accent: #1f5fad; --accent-tint: #e4edf8; --hover: #f1f4f8;
+    --ok: #1e8a4c; --warn: #b26b00; --bad: #c8372d; --idle: #6b7785;
+  }
+  body { margin: 0; padding: 20px 24px; background: var(--bg); color: var(--text);
          font-family: 'Segoe UI', 'Malgun Gothic', sans-serif; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  #license { color: #8a93a0; font-size: 13px; margin-bottom: 10px; }
-  #toolbar { margin-bottom: 16px; }
-  #opMsg { color: #4fc08d; font-size: 12px; margin-left: 8px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
-  .card { background: #1b1f24; border: 1px solid #2a2f36; border-radius: 10px; padding: 16px;
+  h1 { font-size: 19px; margin: 0 0 4px; font-weight: 600; display: flex; align-items: center; }
+  h1::before { content: ''; display: inline-block; width: 6px; height: 20px; border-radius: 1px;
+               background: var(--accent); margin-right: 10px; }
+  h1 .brand { color: var(--accent); }
+  h1 .title { color: var(--muted); font-size: 13px; font-weight: normal; margin-left: 12px; }
+  #license { color: var(--muted); font-size: 13px; margin: 0 0 12px 16px; }
+  #toolbar { margin-bottom: 14px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  #opMsg { color: var(--ok); font-size: 12px; margin-left: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 14px 16px;
           cursor: pointer; }
-  .card:hover { border-color: #3a424d; }
-  .card.selected { border-color: #4fc08d; }
-  .card h2 { font-size: 15px; margin: 0 0 2px; }
-  .sub { color: #8a93a0; font-size: 12px; margin-bottom: 10px; }
+  .card:hover { border-color: var(--hairline); background: #fcfdfe; }
+  .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .card h2 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
   .row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; }
-  .row .k { color: #8a93a0; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
-  .Connected { background: #2ea36f; } .Connecting { background: #d99a2b; }
-  .Faulted { background: #c94f4f; } .Disconnected { background: #5a6470; }
-  .health-good { color: #4fc08d; } .health-warn { color: #e0a836; } .health-bad { color: #e06c6c; }
-  .bar { height: 6px; background: #2a2f36; border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .row .k { color: var(--muted); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+  .Connected { background: var(--ok); } .Connecting { background: var(--warn); }
+  .Faulted { background: var(--bad); } .Disconnected { background: var(--idle); }
+  .health-good { color: var(--ok); } .health-warn { color: var(--warn); } .health-bad { color: var(--bad); }
+  .bar { height: 6px; background: #e3e7ec; border-radius: 3px; overflow: hidden; margin-top: 8px; }
   .bar > div { height: 100%; transition: width .5s; }
-  #alerts { margin-top: 24px; }
-  #alerts h2 { font-size: 15px; margin-bottom: 6px; }
-  #alertMeta { color: #8a93a0; font-size: 12px; font-weight: normal; margin-left: 8px; }
-  .chip { display: inline-block; padding: 3px 11px; margin: 0 6px 6px 0; border: 1px solid #2a2f36;
-          border-radius: 12px; font-size: 12px; color: #8a93a0; cursor: pointer; user-select: none; }
-  .chip:hover { border-color: #3a424d; }
-  .chip.on { color: #d6e1ec; border-color: #4fc08d; }
+  #alerts { margin-top: 18px; background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; }
+  #alerts h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  #alertMeta { color: var(--muted); font-size: 12px; font-weight: normal; margin-left: 8px; }
+  /* 필터 칩·조작 버튼 — 흰 바탕 + 테두리, 선택 시 옅은 파랑 */
+  .chip { display: inline-block; padding: 4px 12px; margin: 0 6px 6px 0; border: 1px solid var(--hairline);
+          border-radius: 4px; font-size: 12px; color: var(--text); background: var(--card);
+          cursor: pointer; user-select: none; font-family: inherit; }
+  #toolbar .chip { margin: 0; padding: 5px 14px; font-size: 13px; }
+  .chip:hover { border-color: var(--muted); background: var(--hover); }
+  .chip.on { color: var(--accent); border-color: var(--accent); background: var(--accent-tint); font-weight: 600; }
   .alert { font-family: Consolas, monospace; font-size: 12.5px; padding: 2px 0; }
-  .Alarm { color: #e06c6c; } .Warning { color: #e0a836; } .Info { color: #4fc08d; }
-  #empty { color: #5a6470; }
-  #moreBtn { margin-top: 8px; background: none; }
+  .Alarm { color: var(--bad); } .Warning { color: var(--warn); } .Info { color: var(--ok); }
+  #empty { color: var(--idle); font-size: 13px; }
+  #moreBtn { margin-top: 8px; }
 </style>
 </head>
 <body>
-<h1>BODA.CMS — 협동로봇 상태 대시보드</h1>
+<h1>BODA<span class="brand">.CMS</span><span class="title">협동로봇 상태 대시보드</span></h1>
 <div id="license">연결 중…</div>
 <div id="toolbar">
   <span class="chip" id="btnRelearn"
@@ -62,7 +76,7 @@
 
 <script>
 function healthClass(score) { return score >= 80 ? 'health-good' : score >= 50 ? 'health-warn' : 'health-bad'; }
-function healthColor(score) { return score >= 80 ? '#4fc08d' : score >= 50 ? '#e0a836' : '#e06c6c'; }
+function healthColor(score) { return score >= 80 ? '#1e8a4c' : score >= 50 ? '#b26b00' : '#c8372d'; } // = CSS --ok/--warn/--bad
 
 // ── 알림 필터 상태: 카드 클릭(로봇/채널)과 칩(심각도)이 같은 상태를 공유한다 ──
 const filter = { robot: null, channel: null, severity: null };

@@ -43,14 +43,14 @@ namespace BODA.CMS.Views
         private void StylePlot()
         {
             Plot plot = PlotControl.Plot;
-            // 판독 표의 다크 카드와 톤 일치.
-            plot.FigureBackground.Color = Color.FromHex("#1B1F24");
-            plot.DataBackground.Color = Color.FromHex("#14171B");
-            plot.Axes.Color(Color.FromHex("#D6E1EC"));
-            plot.Grid.MajorLineColor = Color.FromHex("#2A2F36");
-            plot.Legend.BackgroundColor = Color.FromHex("#1B1F24");
-            plot.Legend.FontColor = Color.FromHex("#D6E1EC");
-            plot.Legend.OutlineColor = Color.FromHex("#2A2F36");
+            // 라이트 카드와 톤 일치 — 흰 바탕, 옅은 격자.
+            plot.FigureBackground.Color = Color.FromHex("#F5F7FA");
+            plot.DataBackground.Color = Color.FromHex("#FFFFFF");
+            plot.Axes.Color(Color.FromHex("#3A4551"));
+            plot.Grid.MajorLineColor = Color.FromHex("#E3E7EC");
+            plot.Legend.BackgroundColor = Color.FromHex("#FFFFFF");
+            plot.Legend.FontColor = Color.FromHex("#1C2530");
+            plot.Legend.OutlineColor = Color.FromHex("#D3D9E0");
             plot.ShowLegend(Edge.Right);
         }
 
@@ -154,7 +154,7 @@ namespace BODA.CMS.Views
             }
 
             plot.Axes.Bottom.Label.Text = $"{label} — 최근 {WindowSeconds:0}초 (초)";
-            plot.Axes.Bottom.Label.ForeColor = Color.FromHex("#D6E1EC");
+            plot.Axes.Bottom.Label.ForeColor = Color.FromHex("#3A4551");
             plot.Axes.Bottom.Label.FontName = "Malgun Gothic"; // 기본 폰트엔 한글 글리프가 없다
             PlotControl.Refresh();
         }

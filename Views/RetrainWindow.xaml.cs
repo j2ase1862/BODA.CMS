@@ -21,12 +21,12 @@ namespace BODA.CMS.Views
             DataContext = _vm = viewModel;
         }
 
-        // 다크 테마에 맞춰 OS 타이틀바도 어둡게 (MainWindow 와 동일 — 미지원 OS 는 무시).
+        // 라이트 테마 — OS 타이틀바도 밝게(다크 모드 끔, MainWindow 와 동일 — 미지원 OS 는 무시).
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
             var handle = new WindowInteropHelper(this).Handle;
-            int on = 1;
+            int on = 0; // 0 = 밝은 타이틀바
             _ = DwmSetWindowAttribute(handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref on, sizeof(int));
         }
 

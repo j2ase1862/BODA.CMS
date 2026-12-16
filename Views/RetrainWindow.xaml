@@ -117,7 +117,7 @@
                 </Grid>
 
                 <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,4,0,0">
-                    <Button Content="재학습 시작" Width="130" Command="{Binding StartCommand}" />
+                    <Button Content="재학습 시작" Width="130" Style="{StaticResource PrimaryButton}" Command="{Binding StartCommand}" />
                     <Button Content="취소" Width="80" Margin="10,0,0,0" Command="{Binding CancelCommand}" />
                     <Ellipse Width="9" Height="9" Fill="{Binding StatusBrush}" VerticalAlignment="Center" Margin="16,0,8,0" />
                     <TextBlock Text="{Binding StatusMessage}" Foreground="{Binding StatusBrush}"
