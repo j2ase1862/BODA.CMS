@@ -23,7 +23,9 @@
                 <TextBlock x:Name="Headline" FontSize="15" FontWeight="SemiBold" />
                 <TextBlock x:Name="VersionLine" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" />
                 <TextBlock Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"
-                           Text="[지금 설치]는 모니터 앱 설치 파일(MSI)을 내려받아 무결성을 검증한 뒤 관리자 권한으로 설치하고 앱을 다시 시작합니다. 감시 서버(Collector)는 이 업데이트에 포함되지 않습니다 — 릴리스 페이지의 collector MSI로 별도 업그레이드하세요." />
+                           Text="[지금 설치]는 설치 파일(MSI)을 내려받아 무결성을 검증한 뒤 관리자 권한으로 설치하고 앱을 다시 시작합니다." />
+                <!-- 감시 서버 포함 여부 — 이 PC 의 설치 상태에 따라 코드에서 채운다 -->
+                <TextBlock x:Name="CollectorNote" Margin="0,6,0,0" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
 

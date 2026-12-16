@@ -126,6 +126,51 @@ namespace BODA.CMS.Tests
             Assert.Equal("https://github.com/owner/repo/releases/latest", info.ReleaseUrl);
         }
 
+        [Fact]
+        public async Task CheckAsync_PicksCollectorMsi_NotSetupBundleOrZip()
+        {
+            const string json = """
+                {
+                  "tag_name": "v0.7.11",
+                  "assets": [
+                    { "name": "BODA.CMS-collector-setup-0.7.11-x64.exe", "browser_download_url": "https://x/setup.exe", "size": 400 },
+                    { "name": "BODA.CMS-collector-0.7.11-win-x64.zip", "browser_download_url": "https://x/collector.zip", "size": 50 },
+                    { "name": "BODA.CMS-collector-0.7.11-x64.msi", "browser_download_url": "https://x/collector.msi", "size": 40,
+                      "digest": "sha256:b1ed68bb11d4a334bdb3a9938e0056f05242a6c6fe43159238bdd534d5ff6dba" },
+                    { "name": "BODA.CMS-app-0.7.11-x64.msi", "browser_download_url": "https://x/app.msi", "size": 70 }
+                  ]
+                }
+                """;
+            using var svc = Service(json, HttpStatusCode.OK, new Version(0, 7, 10), out _);
+            UpdateInfo? info = await svc.CheckAsync();
+
+            Assert.NotNull(info);
+            Assert.True(info!.HasCollectorMsi);
+            Assert.Equal("BODA.CMS-collector-0.7.11-x64.msi", info.CollectorDownloadFileName);
+            Assert.Equal("https://x/collector.msi", info.CollectorDownloadUrl);
+            Assert.Equal(40, info.CollectorDownloadSizeBytes);
+            Assert.Equal("b1ed68bb11d4a334bdb3a9938e0056f05242a6c6fe43159238bdd534d5ff6dba", info.CollectorDownloadSha256);
+            Assert.Equal("BODA.CMS-app-0.7.11-x64.msi", info.DownloadFileName); // 앱 MSI 선택은 그대로
+
+            // 같은 다운로드·검증 경로 재사용 — Download* 자리에 감시 서버 MSI 가 들어간다
+            UpdateInfo c = info.ForCollectorMsi();
+            Assert.Equal("https://x/collector.msi", c.DownloadUrl);
+            Assert.Equal("BODA.CMS-collector-0.7.11-x64.msi", c.DownloadFileName);
+            Assert.Equal(40, c.DownloadSizeBytes);
+            Assert.Equal(info.CollectorDownloadSha256, c.DownloadSha256);
+            Assert.Equal(info.LatestVersion, c.LatestVersion);
+        }
+
+        [Fact]
+        public async Task CheckAsync_NoCollectorMsi_HasCollectorMsiFalse()
+        {
+            using var svc = Service("""{ "tag_name": "v0.9.0", "assets": [ { "name": "BODA.CMS-app-0.9.0-x64.msi", "browser_download_url": "https://x/a.msi" } ] }""",
+                HttpStatusCode.OK, new Version(0, 7, 3), out _);
+            UpdateInfo? info = await svc.CheckAsync();
+            Assert.NotNull(info);
+            Assert.False(info!.HasCollectorMsi);
+        }
+
         [Theory]
         [InlineData("sha256:085d6423f52467130d2ef358b4cd57d0e1c6796ab04ea13e63b114ca09a229c1", "085d6423f52467130d2ef358b4cd57d0e1c6796ab04ea13e63b114ca09a229c1")]
         [InlineData("SHA256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")]

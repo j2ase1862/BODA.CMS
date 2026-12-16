@@ -36,13 +36,19 @@ namespace BODA.CMS.ViewModels
         private readonly Services.CollectorSync? _collectorSync;
         private readonly Services.GitHubUpdateService? _updateChecker;
         private Services.UpdateInfo? _latestUpdate;
+        private readonly Func<Services.LocalCollector> _detectLocalCollector;
+        private Services.LocalCollector _localCollector = Services.LocalCollector.None;
+        private string _collectorVersionWarning = string.Empty;
+        private string _collectorVersionBadge = string.Empty;
 
         public MainViewModel(ModbusConnectionService probeConnection, IReadOnlyList<VendorDescriptor> vendors,
             LicenseStatus? license = null, Services.CollectorSync? collectorSync = null,
-            Services.GitHubUpdateService? updateChecker = null)
+            Services.GitHubUpdateService? updateChecker = null,
+            Func<Services.LocalCollector>? detectLocalCollector = null)
         {
             _collectorSync = collectorSync;
             _updateChecker = updateChecker;
+            _detectLocalCollector = detectLocalCollector ?? (() => Services.LocalCollector.None);
             if (vendors.Count == 0) throw new ArgumentException("벤더 카탈로그가 비어 있습니다.", nameof(vendors));
 
             _probe = probeConnection;
@@ -64,15 +70,75 @@ namespace BODA.CMS.ViewModels
             private set
             {
                 if (!SetProperty(ref _latestUpdate, value)) return;
-                OnPropertyChanged(nameof(IsUpdateAvailable));
-                OnPropertyChanged(nameof(UpdateButtonText));
+                RaiseUpdateState();
             }
         }
 
         public bool IsUpdateAvailable => _latestUpdate?.IsUpdateAvailable == true;
 
-        /// <summary>헤더 버튼 문구 — 새 버전이 있으면 배지처럼 버전을 노출.</summary>
-        public string UpdateButtonText => IsUpdateAvailable ? $"새 버전 {_latestUpdate!.LatestTagName}" : "업데이트 확인";
+        /// <summary>이 PC 감시 서버(MSI 설치)가 최신 릴리스보다 낮아 함께/단독 업데이트할 수 있다.</summary>
+        public bool IsCollectorUpdateAvailable =>
+            _latestUpdate is { HasCollectorMsi: true } u && _localCollector.NeedsUpdate(u.LatestVersion);
+
+        public bool IsAnyUpdateAvailable => IsUpdateAvailable || IsCollectorUpdateAvailable;
+
+        /// <summary>이 PC 감시 서버 설치 상태 — 업데이트 창이 함께 설치 여부를 정할 때 쓴다.</summary>
+        public Services.LocalCollector LocalCollectorState => _localCollector;
+
+        /// <summary>헤더 버튼 문구 — 새 버전이 있으면 배지처럼 버전을 노출. 앱은 최신이고 감시 서버만 뒤처지면 그쪽을 알린다.</summary>
+        public string UpdateButtonText =>
+            IsUpdateAvailable ? $"새 버전 {_latestUpdate!.LatestTagName}"
+            : IsCollectorUpdateAvailable ? $"감시 서버 업데이트 {_latestUpdate!.LatestTagName}"
+            : "업데이트 확인";
+
+        /// <summary>감시 서버와 앱 버전이 다를 때의 경고 — 빈 문자열이면 헤더에 표시하지 않는다.</summary>
+        public string CollectorVersionWarning
+        {
+            get => _collectorVersionWarning;
+            private set => SetProperty(ref _collectorVersionWarning, value);
+        }
+
+        /// <summary>헤더 배지 문구 (예: "⚠ 감시 서버 v0.7.10 — 업데이트 필요"). 전체 설명은 <see cref="CollectorVersionWarning"/>.</summary>
+        public string CollectorVersionBadge
+        {
+            get => _collectorVersionBadge;
+            private set => SetProperty(ref _collectorVersionBadge, value);
+        }
+
+        private void RaiseUpdateState()
+        {
+            OnPropertyChanged(nameof(IsUpdateAvailable));
+            OnPropertyChanged(nameof(IsCollectorUpdateAvailable));
+            OnPropertyChanged(nameof(IsAnyUpdateAvailable));
+            OnPropertyChanged(nameof(UpdateButtonText));
+        }
+
+        /// <summary>이 PC 감시 서버 설치 상태를 다시 읽는다 (업데이트 조회 직전·업데이트 창 열기 직전).</summary>
+        public void RefreshLocalCollector()
+        {
+            _localCollector = _detectLocalCollector();
+            RaiseUpdateState();
+        }
+
+        /// <summary>
+        /// 감시 서버 버전을 앱 버전과 비교해 <see cref="CollectorVersionWarning"/> 을 갱신한다.
+        /// 감시 서버가 없거나 꺼져 있으면 경고 없음(이 앱 단독 사용도 정상).
+        /// </summary>
+        public async Task CheckCollectorVersionAsync()
+        {
+            if (_collectorSync is null) return;
+            Services.CollectorVersionProbe probe = await _collectorSync.GetVersionAsync();
+            Version app = _updateChecker?.CurrentVersion ?? Services.GitHubUpdateService.ResolveCurrentVersion();
+            string hint = !_collectorSync.IsLocal
+                ? $"감시 서버 PC({_collectorSync.BaseUrl})에서 collector MSI로 업데이트하세요."
+                : _localCollector.MsiInstalled
+                    ? "헤더의 업데이트 버튼으로 이 PC의 감시 서버를 올릴 수 있습니다."
+                    : "릴리스의 collector zip으로 감시 서버 파일을 교체하세요.";
+            string warning = probe.DescribeGap(app, hint);
+            if (warning.Length > 0 && warning != CollectorVersionWarning) AppendLogSafe(warning);
+            CollectorVersionWarning = warning;
+            CollectorVersionBadge = probe.ShortGap(app);
+        }
 
         public string CurrentVersionText => "v" + (_updateChecker?.CurrentVersion ?? Services.GitHubUpdateService.ResolveCurrentVersion());
 
@@ -83,11 +149,14 @@ namespace BODA.CMS.ViewModels
         public async Task<Services.UpdateInfo?> CheckForUpdatesAsync(bool silent, System.Threading.CancellationToken ct = default)
         {
             if (_updateChecker is null) return null;
+            RefreshLocalCollector();
             Services.UpdateInfo? info = await _updateChecker.CheckAsync(ct);
             if (info is not null) LatestUpdate = info;
             if (info is null && !silent) AppendLog("업데이트 정보를 가져올 수 없습니다 (네트워크 또는 GitHub 접근 확인).");
             else if (info is not null && info.IsUpdateAvailable)
                 AppendLog($"새 버전 {info.LatestTagName} 출시 (현재 {CurrentVersionText}) — 헤더의 '새 버전' 버튼으로 다운로드 페이지를 엽니다.");
+            else if (info is not null && IsCollectorUpdateAvailable)
+                AppendLog($"이 PC의 감시 서버가 {info.LatestTagName} 보다 낮습니다 — 헤더의 '감시 서버 업데이트' 버튼으로 올리세요.");
             else if (info is not null && !silent) AppendLog($"이미 최신 버전입니다 ({CurrentVersionText}).");
             return info;
         }
@@ -249,6 +318,7 @@ namespace BODA.CMS.ViewModels
             if (_collectorSync is null) return;
             string result = await _collectorSync.TrySyncAsync(vendor.VendorId, IpAddress.Trim());
             AppendLogSafe(result);
+            await CheckCollectorVersionAsync();
         }
 
         private void SetStatus(string message, Brush brush)

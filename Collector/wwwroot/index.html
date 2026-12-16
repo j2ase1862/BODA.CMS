@@ -175,7 +175,7 @@ async function refresh() {
   try {
     const status = await (await fetch('/api/status')).json();
     document.getElementById('license').textContent =
-      status.license.description + ' · 서버시각 ' + new Date(status.serverTimeUtc).toLocaleTimeString();
+      '감시 서버 v' + status.version + ' · ' + status.license.description + ' · 서버시각 ' + new Date(status.serverTimeUtc).toLocaleTimeString();
 
     document.getElementById('cards').innerHTML = status.channels.map(c => {
       const cbm = c.cbm ?? {};

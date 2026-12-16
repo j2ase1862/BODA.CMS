@@ -71,8 +71,17 @@ WebApplication app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+// 감시 서버 버전 — 모니터 앱이 자기 버전과 비교해 "감시 서버 업데이트 필요"를 알린다(판정 규칙이 양쪽에 있어서).
+// version = 비교용 Major.Minor.Build, build = 각인 전체(0.7.11+커밋).
+string collectorBuild = System.Reflection.Assembly.GetEntryAssembly()
+    ?.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0.0.0";
+string collectorVersion = collectorBuild.Split('+', '-')[0];
+app.MapGet("/api/version", () => Results.Json(new { version = collectorVersion, build = collectorBuild }));
+
 app.MapGet("/api/status", (DashboardState dashboard, LicenseStatus license) => Results.Json(new
 {
+    version = collectorVersion,
     license = new { mode = license.Mode.ToString(), description = license.Description },
     serverTimeUtc = DateTime.UtcNow,
     channels = dashboard.GetStatus(),

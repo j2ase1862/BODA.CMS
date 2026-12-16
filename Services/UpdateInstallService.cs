@@ -28,8 +28,10 @@ namespace BODA.CMS.Services
     /// (MSI 로그 동봉) ③ 성공(0/3010)이면 MSI 삭제 ④ explorer.exe 경유로 앱 재실행(상승 권한 미상속)
     /// ⑤ 전 과정을 ProgramData\BODA\CMS\update-bootstrap.log 에 기록.
     ///
-    /// 갱신 범위는 모니터 앱 MSI 뿐 — 감시 서버(Collector, Windows 서비스)는 별도 MSI 로 관리자가 올린다
-    /// (다른 PC 에 있을 수 있고 서비스 중단을 동반하므로 앱이 임의로 건드리지 않는다).
+    /// 감시 서버(Collector): 이 PC 에 MSI 로 설치돼 있고 릴리스보다 낮으면(<see cref="LocalCollector.NeedsUpdate"/>)
+    /// 호출 측이 collector MSI 도 내려받아 넘긴다 — 부트스트랩이 앱 다음에 설치하고, 서비스 정지·교체·재시작은
+    /// MSI(ServiceControl)가, 설정 파일 보존은 NeverOverwrite 가 맡는다. 다른 PC 의 감시 서버는 건드리지 않는다
+    /// (앱은 /api/version 으로 버전 차이만 경고).
     ///
     /// 검증용: 환경변수 BODA_CMS_UPDATE_DRYRUN=1 이면 UAC·msiexec 없이 부트스트랩을 돌려
     /// 다운로드→검증→종료 대기→재실행 경로만 재현한다.
@@ -150,15 +152,18 @@ namespace BODA.CMS.Services
         }
 
         /// <summary>
-        /// 관리자 권한 부트스트랩을 띄운다. 성공 반환 직후 호출 측은 앱을 종료해야 설치가 진행된다.
-        /// UAC 거부는 UserDeclined=true 로 구분.
+        /// 관리자 권한 부트스트랩을 띄운다. 앱 MSI(msiPath)가 있으면 성공 반환 직후 호출 측이 앱을 종료해야 설치가 진행된다.
+        /// 감시 서버만 올릴 때(msiPath=null)는 앱을 닫지 않는다. UAC 거부는 UserDeclined=true 로 구분.
         /// </summary>
-        public UpdateInstallLaunchResult LaunchInstaller(string msiPath)
+        public UpdateInstallLaunchResult LaunchInstaller(string? msiPath, string? collectorMsiPath = null)
         {
             bool dryRun = IsDryRun;
             try
             {
-                if (!File.Exists(msiPath)) return new(false, false, "MSI 파일이 없습니다: " + msiPath, LogPath);
+                if (msiPath is null && collectorMsiPath is null) return new(false, false, "설치할 MSI 가 없습니다.", LogPath);
+                if (msiPath is not null && !File.Exists(msiPath)) return new(false, false, "MSI 파일이 없습니다: " + msiPath, LogPath);
+                if (collectorMsiPath is not null && !File.Exists(collectorMsiPath))
+                    return new(false, false, "감시 서버 MSI 파일이 없습니다: " + collectorMsiPath, LogPath);
                 Directory.CreateDirectory(DownloadDir);
                 Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
                 string scriptPath = Path.Combine(DownloadDir, "update-bootstrap.ps1");
@@ -166,7 +171,9 @@ namespace BODA.CMS.Services
 
                 string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BODA.CMS.exe");
                 string args = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" " +
-                              $"-AppPid {Environment.ProcessId} -Msi \"{msiPath}\" -Exe \"{exe}\" -Log \"{LogPath}\"" +
+                              $"-AppPid {Environment.ProcessId} -Exe \"{exe}\" -Log \"{LogPath}\"" +
+                              (msiPath is null ? string.Empty : $" -Msi \"{msiPath}\"") +
+                              (collectorMsiPath is null ? string.Empty : $" -CollectorMsi \"{collectorMsiPath}\"") +
                               (dryRun ? " -DryRun" : string.Empty);
                 var psi = new ProcessStartInfo("powershell.exe", args)
                 {
@@ -189,44 +196,66 @@ namespace BODA.CMS.Services
 
         /// <summary>부트스트랩 스크립트 본문 — 인자로만 동작하는 고정 내용(경로 인젝션 없음).</summary>
         internal static string BuildBootstrapScript() => """
-            param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [switch]$DryRun)
+            param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [switch]$DryRun)
             $ErrorActionPreference = 'Continue'
             function Write-Log([string]$m) {
                 try { Add-Content -Path $Log -Value ("[{0:yyyy-MM-dd HH:mm:ss}] {1}" -f (Get-Date), $m) -Encoding UTF8 } catch {}
             }
-            Write-Log ("bootstrap start: msi={0} exe={1} pid={2} dryrun={3}" -f $Msi, $Exe, $AppPid, $DryRun.IsPresent)
-
-            # 1) 앱 종료 대기 — msiexec files-in-use 방지 (호출 측이 종료를 시작한 상태)
-            $p = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
-            if ($p) {
-                Write-Log ("waiting for app exit (pid={0})" -f $AppPid)
-                if (-not $p.WaitForExit(60000)) { Write-Log 'app still running after 60s - terminating'; Stop-Process -Id $AppPid -Force -ErrorAction SilentlyContinue }
+            # /passive: 진행률만, 질문 없음. 0/3010(재부팅 권장)을 성공으로 본다.
+            function Install-Msi([string]$path, [string]$msiLog) {
+                $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', ('"{0}"' -f $path), '/passive', '/norestart', '/l*v', ('"{0}"' -f $msiLog) -Wait -PassThru
+                return $proc.ExitCode
             }
-            Start-Sleep -Seconds 1
+            Write-Log ("bootstrap start: msi={0} collector={1} exe={2} pid={3} dryrun={4}" -f $Msi, $CollectorMsi, $Exe, $AppPid, $DryRun.IsPresent)
 
-            # 2) MSI 설치 (MajorUpgrade — 구버전 자동 제거). /passive: 진행률만, 질문 없음.
-            $code = 0
-            if ($DryRun) {
-                Write-Log 'dry-run: msiexec skipped'
-            } else {
-                $msiLog = [System.IO.Path]::ChangeExtension($Log, '.msi.log')
-                $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', ('"{0}"' -f $Msi), '/passive', '/norestart', '/l*v', ('"{0}"' -f $msiLog) -Wait -PassThru
-                $code = $proc.ExitCode
-                Write-Log ("msiexec exit={0} (log: {1})" -f $code, $msiLog)
+            # 1) 앱 설치가 있으면 앱 종료 대기 — msiexec files-in-use 방지 (호출 측이 종료를 시작한 상태).
+            #    감시 서버만 올릴 때는 앱을 닫지 않는다.
+            if ($Msi) {
+                $p = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
+                if ($p) {
+                    Write-Log ("waiting for app exit (pid={0})" -f $AppPid)
+                    if (-not $p.WaitForExit(60000)) { Write-Log 'app still running after 60s - terminating'; Stop-Process -Id $AppPid -Force -ErrorAction SilentlyContinue }
+                }
+                Start-Sleep -Seconds 1
             }
-            $ok = ($code -eq 0 -or $code -eq 3010)   # 3010 = 재부팅 권장(정상 설치)
 
-            # 3) 성공 시 MSI 정리
-            if ($ok -and -not $DryRun) { Remove-Item $Msi -Force -ErrorAction SilentlyContinue; Write-Log 'msi removed' }
-            elseif (-not $ok) { Write-Log 'install FAILED - previous version remains (MajorUpgrade rollback)' }
+            # 2) 모니터 앱 MSI (MajorUpgrade — 구버전 자동 제거)
+            $ok = $true
+            if ($Msi) {
+                $code = 0
+                if ($DryRun) { Write-Log 'dry-run: msiexec skipped' }
+                else {
+                    $msiLog = [System.IO.Path]::ChangeExtension($Log, '.msi.log')
+                    $code = Install-Msi $Msi $msiLog
+                    Write-Log ("msiexec exit={0} (log: {1})" -f $code, $msiLog)
+                }
+                $ok = ($code -eq 0 -or $code -eq 3010)
+                if ($ok -and -not $DryRun) { Remove-Item $Msi -Force -ErrorAction SilentlyContinue; Write-Log 'msi removed' }
+                elseif (-not $ok) { Write-Log 'install FAILED - previous version remains (MajorUpgrade rollback)' }
+            }
 
-            # 4) 앱 재실행 — explorer.exe 경유로 상승 권한 미상속. 원 경로가 없으면 MSI 기본 설치 경로.
-            $target = $Exe
-            if (-not (Test-Path $target)) { $target = Join-Path $env:ProgramFiles 'BODA.CMS\BODA.CMS.exe' }
-            if (Test-Path $target) {
-                Write-Log ("relaunch: {0}" -f $target)
-                Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $target)
-            } else { Write-Log ("relaunch skipped - exe not found: {0}" -f $target) }
+            # 3) 같은 PC 감시 서버(Collector) MSI — 서비스 정지·교체·재시작은 MSI(ServiceControl), appsettings.json 은 보존.
+            #    앱 설치 결과와 독립: 한쪽이 실패해도 다른 쪽은 진행한다.
+            if ($CollectorMsi) {
+                if ($DryRun) { Write-Log 'dry-run: collector msiexec skipped' }
+                else {
+                    $collectorLog = [System.IO.Path]::ChangeExtension($Log, '.collector.msi.log')
+                    $ccode = Install-Msi $CollectorMsi $collectorLog
+                    Write-Log ("collector msiexec exit={0} (log: {1})" -f $ccode, $collectorLog)
+                    if ($ccode -eq 0 -or $ccode -eq 3010) { Remove-Item $CollectorMsi -Force -ErrorAction SilentlyContinue; Write-Log 'collector msi removed' }
+                    else { Write-Log 'collector install FAILED - previous collector remains (MajorUpgrade rollback)'; $ok = $false }
+                }
+            }
+
+            # 4) 앱을 닫았으면 재실행 — explorer.exe 경유로 상승 권한 미상속. 원 경로가 없으면 MSI 기본 설치 경로.
+            if ($Msi) {
+                $target = $Exe
+                if (-not (Test-Path $target)) { $target = Join-Path $env:ProgramFiles 'BODA.CMS\BODA.CMS.exe' }
+                if (Test-Path $target) {
+                    Write-Log ("relaunch: {0}" -f $target)
+                    Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $target)
+                } else { Write-Log ("relaunch skipped - exe not found: {0}" -f $target) }
+            }
             Write-Log ("bootstrap end: ok={0}" -f $ok)
             """;
 

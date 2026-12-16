@@ -148,10 +148,48 @@ namespace BODA.CMS.Tests
         }
 
         [Fact]
+        public void LaunchInstaller_NothingToInstall_Fails()
+        {
+            using var svc = new UpdateInstallService(new HttpClient(new StubHandler(_ => new HttpResponseMessage())), _dir);
+            UpdateInstallLaunchResult r = svc.LaunchInstaller(null, null);
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void LaunchInstaller_MissingCollectorMsi_Fails()
+        {
+            Directory.CreateDirectory(_dir);
+            string app = Path.Combine(_dir, "app.msi");
+            File.WriteAllBytes(app, new byte[] { 1 });
+            using var svc = new UpdateInstallService(new HttpClient(new StubHandler(_ => new HttpResponseMessage())), _dir);
+            UpdateInstallLaunchResult r = svc.LaunchInstaller(app, Path.Combine(_dir, "collector-nope.msi"));
+            Assert.False(r.Success);
+            Assert.Contains("감시 서버", r.Error);
+        }
+
+        [Fact]
+        public void BootstrapScript_InstallsCollectorAfterApp_AndCollectorOnlyKeepsAppOpen()
+        {
+            string s = UpdateInstallService.BuildBootstrapScript();
+            Assert.Contains("[string]$CollectorMsi", s);
+            Assert.Contains("'.collector.msi.log'", s);                    // 감시 서버 MSI 로그 분리
+            Assert.Contains("collector msiexec exit=", s);
+            Assert.Contains("dry-run: collector msiexec skipped", s);
+            // 앱 MSI 가 있을 때만 앱 종료 대기·재실행 — 감시 서버만 올릴 때 앱을 죽이지 않는다
+            int wait = s.IndexOf("WaitForExit(60000)", StringComparison.Ordinal);
+            int relaunch = s.IndexOf("'explorer.exe'", StringComparison.Ordinal);
+            Assert.True(s.LastIndexOf("if ($Msi) {", wait, StringComparison.Ordinal) >= 0);
+            Assert.True(s.LastIndexOf("if ($Msi) {", relaunch, StringComparison.Ordinal) > s.IndexOf("if ($CollectorMsi)", StringComparison.Ordinal));
+            // 순서: 앱 설치 → 감시 서버 설치 → 재실행
+            Assert.True(s.IndexOf("Install-Msi $Msi", StringComparison.Ordinal) < s.IndexOf("Install-Msi $CollectorMsi", StringComparison.Ordinal));
+            Assert.True(s.IndexOf("Install-Msi $CollectorMsi", StringComparison.Ordinal) < relaunch);
+        }
+
+        [Fact]
         public void BootstrapScript_HasInstallWaitRelaunchAndLogging()
         {
             string s = UpdateInstallService.BuildBootstrapScript();
-            Assert.Contains("param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [switch]$DryRun)", s);
+            Assert.Contains("param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [switch]$DryRun)", s);
             Assert.Contains("WaitForExit(60000)", s);                       // 앱 종료 대기
             Assert.Contains("'msiexec.exe'", s);
             Assert.Contains("'/passive', '/norestart'", s);                 // 질문 없는 설치

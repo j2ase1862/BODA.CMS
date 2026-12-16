@@ -30,6 +30,19 @@
                            FontSize="13" VerticalAlignment="Center" Margin="12,3,0,0" />
                 <TextBlock Text="{Binding CurrentVersionText}" Foreground="{StaticResource MutedBrush}"
                            FontSize="11.5" VerticalAlignment="Center" Margin="8,4,0,0" Opacity="0.8" />
+                <!-- 감시 서버 버전 불일치 경고 (/api/version 비교) — 판정 규칙이 앱·감시 서버 양쪽에 있어 버전이 다르면 결과가 갈린다 -->
+                <TextBlock Text="{Binding CollectorVersionBadge}" Foreground="#E0A836" FontSize="12" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="14,3,0,0" ToolTip="{Binding CollectorVersionWarning}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CollectorVersionBadge}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <!-- 인앱 업데이트 알림(1단계): 시작 시 GitHub 배포 리포 조회 → 새 버전이면 문구가 '새 버전 vX.Y.Z' 배지로 바뀐다.
@@ -39,7 +52,7 @@
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsUpdateAvailable}" Value="True">
+                                <DataTrigger Binding="{Binding IsAnyUpdateAvailable}" Value="True">
                                     <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>

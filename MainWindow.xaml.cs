@@ -55,10 +55,16 @@ namespace BODA.CMS
             _collectorSync = new Services.CollectorSync();
             // 인앱 업데이트 알림(1단계) — 배포 전용 public 리포 j2ase1862/CMS-Releases 의 최신 릴리스 조회.
             _updateChecker = new Services.GitHubUpdateService();
-            DataContext = new MainViewModel(modbus, vendors, license, _collectorSync, _updateChecker);
+            DataContext = new MainViewModel(modbus, vendors, license, _collectorSync, _updateChecker,
+                Services.LocalCollector.Detect);
 
             // 시작 직후 조용히 1회 조회 — 실패는 무시, 새 버전이면 헤더 버튼이 배지로 바뀌고 로그 한 줄.
-            Loaded += async (_, _) => await Vm.CheckForUpdatesAsync(silent: true);
+            // 이어서 감시 서버 버전을 앱 버전과 비교 — 다르면 헤더에 경고.
+            Loaded += async (_, _) =>
+            {
+                await Vm.CheckForUpdatesAsync(silent: true);
+                await Vm.CheckCollectorVersionAsync();
+            };
         }
 
         private readonly Services.GitHubUpdateService _updateChecker;
@@ -68,7 +74,7 @@ namespace BODA.CMS
         {
             var button = (System.Windows.Controls.Button)sender;
             Services.UpdateInfo? info = Vm.LatestUpdate;
-            if (info is null || !info.IsUpdateAvailable)
+            if (info is null || !Vm.IsAnyUpdateAvailable)
             {
                 button.IsEnabled = false;
                 try { info = await Vm.CheckForUpdatesAsync(silent: false); }
@@ -81,8 +87,10 @@ namespace BODA.CMS
                     "업데이트 확인", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            if (!info.IsUpdateAvailable)
+            Vm.RefreshLocalCollector();
+            if (!Vm.IsAnyUpdateAvailable)
             {
+                await Vm.CheckCollectorVersionAsync();
                 MessageBox.Show($"이미 최신 버전입니다 ({Vm.CurrentVersionText}).",
                     "업데이트 확인", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -90,7 +98,10 @@ namespace BODA.CMS
 
             // 2단계: 업데이트 창 — 노트 + [지금 설치](다운로드·검증·UAC 설치·재실행) / [다운로드 페이지] / [나중에]
             _updateInstaller ??= new Services.UpdateInstallService();
-            new Views.UpdateWindow(info, Vm.CurrentVersionText, _updateInstaller) { Owner = this }.ShowDialog();
+            new Views.UpdateWindow(info, Vm.CurrentVersionText, _updateInstaller, Vm.LocalCollectorState) { Owner = this }.ShowDialog();
+            // 감시 서버만 올렸으면 앱은 그대로 — 재시작이 끝났을 무렵 상태를 다시 읽는다.
+            Vm.RefreshLocalCollector();
+            await Vm.CheckCollectorVersionAsync();
         }
 
         private Services.UpdateInstallService? _updateInstaller;

@@ -27,6 +27,21 @@ namespace BODA.CMS.Services
         public long DownloadSizeBytes { get; init; }
         /// <summary>MSI 자산 SHA-256(소문자 hex). GitHub digest 미제공이면 빈 문자열 — 2단계(자동 설치) 검증용.</summary>
         public string DownloadSha256 { get; init; } = string.Empty;
+        /// <summary>감시 서버 MSI(BODA.CMS-collector-*.msi) — 같은 PC 에 MSI 로 설치된 감시 서버를 함께 올릴 때 쓴다. 없으면 빈 문자열.</summary>
+        public string CollectorDownloadUrl { get; init; } = string.Empty;
+        public string CollectorDownloadFileName { get; init; } = string.Empty;
+        public long CollectorDownloadSizeBytes { get; init; }
+        public string CollectorDownloadSha256 { get; init; } = string.Empty;
+        public bool HasCollectorMsi => !string.IsNullOrEmpty(CollectorDownloadUrl);
+
+        /// <summary>감시 서버 MSI 를 Download* 자리에 넣은 사본 — 같은 다운로드·검증 경로를 재사용하기 위함.</summary>
+        public UpdateInfo ForCollectorMsi() => this with
+        {
+            DownloadUrl = CollectorDownloadUrl,
+            DownloadFileName = CollectorDownloadFileName,
+            DownloadSizeBytes = CollectorDownloadSizeBytes,
+            DownloadSha256 = CollectorDownloadSha256,
+        };
         /// <summary>릴리스 HTML 페이지 — 사용자가 브라우저로 내려받는 곳.</summary>
         public string ReleaseUrl { get; init; } = string.Empty;
         public string ReleaseNotes { get; init; } = string.Empty;
@@ -45,6 +60,7 @@ namespace BODA.CMS.Services
         public const string DefaultOwner = "j2ase1862";
         public const string DefaultRepo = "CMS-Releases";
         private const string AppMsiPrefix = "BODA.CMS-app-";
+        private const string CollectorMsiPrefix = "BODA.CMS-collector-";
 
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -103,6 +119,7 @@ namespace BODA.CMS.Services
                 }
 
                 AssetDto? msi = FindAppMsi(release.Assets);
+                AssetDto? collectorMsi = FindCollectorMsi(release.Assets);
                 return new UpdateInfo
                 {
                     CurrentVersion = CurrentVersion,
@@ -112,6 +129,10 @@ namespace BODA.CMS.Services
                     DownloadFileName = msi?.Name ?? string.Empty,
                     DownloadSizeBytes = msi?.Size ?? 0,
                     DownloadSha256 = NormalizeSha256Digest(msi?.Digest),
+                    CollectorDownloadUrl = collectorMsi?.BrowserDownloadUrl ?? string.Empty,
+                    CollectorDownloadFileName = collectorMsi?.Name ?? string.Empty,
+                    CollectorDownloadSizeBytes = collectorMsi?.Size ?? 0,
+                    CollectorDownloadSha256 = NormalizeSha256Digest(collectorMsi?.Digest),
                     ReleaseUrl = string.IsNullOrEmpty(release.HtmlUrl) ? ReleasesUrl : release.HtmlUrl,
                     ReleaseNotes = release.Body ?? string.Empty,
                     PublishedAt = release.PublishedAt ?? DateTime.MinValue,
@@ -143,13 +164,18 @@ namespace BODA.CMS.Services
         }
 
         /// <summary>릴리스 자산 중 모니터 앱 MSI 선택(감시 서버 MSI·zip·setup 번들은 제외).</summary>
-        internal static AssetDto? FindAppMsi(AssetDto[]? assets)
+        internal static AssetDto? FindAppMsi(AssetDto[]? assets) => FindMsi(assets, AppMsiPrefix);
+
+        /// <summary>감시 서버 단품 MSI 선택 — 통합 설치 번들(collector-setup-*.exe)·zip 은 제외.</summary>
+        internal static AssetDto? FindCollectorMsi(AssetDto[]? assets) => FindMsi(assets, CollectorMsiPrefix);
+
+        private static AssetDto? FindMsi(AssetDto[]? assets, string prefix)
         {
             if (assets is null) return null;
             foreach (AssetDto a in assets)
             {
                 if (!string.IsNullOrEmpty(a.Name)
-                    && a.Name.StartsWith(AppMsiPrefix, StringComparison.OrdinalIgnoreCase)
+                    && a.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                     && a.Name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
                     return a;
             }

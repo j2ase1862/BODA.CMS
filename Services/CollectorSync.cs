@@ -13,6 +13,42 @@ namespace BODA.CMS.Services
     /// 대상 주소: 기본 http://localhost:5100 (감시 서버와 같은 PC).
     /// 감시 서버가 다른 PC면 환경 변수 BODA_COLLECTOR_URL 로 지정 (예: http://192.168.1.50:5100).
     /// </summary>
+    /// <summary>감시 서버 버전 조회 결과. Reachable && Version==null = /api/version 이 없는 구버전(v0.7.10 이하).</summary>
+    public sealed record CollectorVersionProbe(bool Reachable, Version? Version)
+    {
+        public static readonly CollectorVersionProbe Unreachable = new(false, null);
+        public bool IsLegacy => Reachable && Version is null;
+
+        /// <summary>
+        /// 앱 버전과 비교한 경고 문구 — 같거나 확인할 수 없으면 빈 문자열.
+        /// olderHint = 감시 서버가 뒤처졌을 때 덧붙일 "어떻게 올리는지" 안내.
+        /// </summary>
+        public string DescribeGap(Version app, string olderHint)
+        {
+            if (!Reachable) return string.Empty;
+            Version a = LocalCollector.Normalize(app);
+            if (Version is null)
+                return $"감시 서버가 v0.7.10 이하 구버전입니다 (모니터 앱 v{a}) — 이상 판정 규칙이 달라 업데이트가 필요합니다. {olderHint}".TrimEnd();
+            Version c = LocalCollector.Normalize(Version);
+            if (c < a)
+                return $"감시 서버 v{c} 가 모니터 앱 v{a} 보다 오래되었습니다 — 이상 판정 규칙이 다를 수 있어 업데이트가 필요합니다. {olderHint}".TrimEnd();
+            if (c > a)
+                return $"감시 서버 v{c} 가 모니터 앱 v{a} 보다 새 버전입니다 — 헤더의 업데이트 버튼으로 앱을 올리세요.";
+            return string.Empty;
+        }
+
+        /// <summary>헤더용 짧은 문구 — 차이가 없거나 확인 불가면 빈 문자열.</summary>
+        public string ShortGap(Version app)
+        {
+            if (!Reachable) return string.Empty;
+            if (Version is null) return "⚠ 감시 서버 구버전 — 업데이트 필요";
+            Version c = LocalCollector.Normalize(Version), a = LocalCollector.Normalize(app);
+            return c < a ? $"⚠ 감시 서버 v{c} — 업데이트 필요"
+                : c > a ? $"⚠ 앱 업데이트 필요 (감시 서버 v{c})"
+                : string.Empty;
+        }
+    }
+
     public sealed class CollectorSync
     {
         private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
@@ -22,7 +58,35 @@ namespace BODA.CMS.Services
         /// <summary>감시 서버(웹 대시보드) 기본 주소 — 앱에서 브라우저로 열 때도 같은 규칙을 쓴다.</summary>
         public string BaseUrl => _baseUrl;
 
+        /// <summary>감시 서버가 같은 PC(localhost)인가 — 업데이트 안내 문구가 달라진다.</summary>
+        public bool IsLocal =>
+            Uri.TryCreate(_baseUrl, UriKind.Absolute, out Uri? uri) && (uri.IsLoopback
+                || string.Equals(uri.Host, Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+
         private sealed record RobotDto(string RobotId, string Vendor, string Host);
+        private sealed record VersionDto(string? Version);
+
+        /// <summary>
+        /// 감시 서버 버전 조회 (GET /api/version). 미접속이면 Reachable=false.
+        /// 응답은 오는데 404 면 이 API 가 생기기 전(v0.7.10 이하) 감시 서버 — Reachable=true, Version=null.
+        /// </summary>
+        public async Task<CollectorVersionProbe> GetVersionAsync()
+        {
+            try
+            {
+                using HttpResponseMessage r = await _http.GetAsync($"{_baseUrl}/api/version");
+                if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return new CollectorVersionProbe(true, null);
+                if (!r.IsSuccessStatusCode) return CollectorVersionProbe.Unreachable;
+                VersionDto? dto = await r.Content.ReadFromJsonAsync<VersionDto>();
+                return Version.TryParse(dto?.Version, out Version? v)
+                    ? new CollectorVersionProbe(true, v)
+                    : CollectorVersionProbe.Unreachable;
+            }
+            catch
+            {
+                return CollectorVersionProbe.Unreachable;
+            }
+        }
 
         /// <summary>동기화 시도 — 결과를 사람이 읽을 로그 문장으로 돌려준다 (실패해도 예외 없음).</summary>
         public async Task<string> TrySyncAsync(string vendorId, string host)

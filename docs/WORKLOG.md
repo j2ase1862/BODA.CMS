@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-16 (45) — 인앱 업데이트가 같은 PC 감시 서버도 함께 올림 + 감시 서버 버전 불일치 경고
+
+**배경**: 판정 규칙(정지 오탐 수정 #41·정지/동작 구분 #43)이 감시 서버(Collector)에도 들어가는데, 인앱 [지금 설치]는 앱 MSI 만 올렸다.
+현장에서 앱만 업데이트하면 감시 서버는 옛 규칙으로 계속 돌고, 버전 차이를 알려 주는 장치도 없었다.
+
+### 1) 같은 PC 감시 서버 함께 업데이트
+- `Services/LocalCollector` — 서비스 등록(레지스트리) + 감시 서버 MSI 설치·버전(`MsiEnumRelatedProducts`/`MsiGetProductInfo`, Collector.wxs UpgradeCode).
+  `NeedsUpdate(latest)` = **MSI 로 설치**돼 있고 버전이 낮거나 읽을 수 없을 때. 압축본+install-service.ps1 로 깐 서비스는 제외(MSI 를 얹으면 서비스 이름 충돌).
+- `GitHubUpdateService` 가 collector 단품 MSI 자산도 고른다(setup exe·zip 제외), `UpdateInfo.ForCollectorMsi()` 로 같은 다운로드·SHA-256 검증 재사용.
+- 부트스트랩: `-CollectorMsi` 추가 — 앱 MSI 다음에 collector MSI(`/passive`, 로그 `update-bootstrap.collector.msi.log`). 서비스 정지·교체·재시작은 MSI ServiceControl, appsettings.json 은 NeverOverwrite.
+  앱·감시 서버 설치 결과는 독립(한쪽 실패해도 다른 쪽 진행).
+- **감시 서버만 단독 업데이트**: 앱은 최신인데 감시 서버만 낮을 때(헤더 버튼 "감시 서버 업데이트 vX"). 이때 `-Msi` 없이 부트스트랩 → **앱 종료 대기·재실행을 하지 않는다.**
+  필요한 이유 — v0.7.10 이하 앱이 v0.7.11 로 올리는 첫 업데이트는 이 기능이 없어서 감시 서버가 남는다. 올라간 v0.7.11 앱이 그 뒤처짐을 잡아 단독으로 올린다.
+- 업데이트 창에 감시 서버 포함 여부 한 줄(함께/이미 최신/압축본/이 PC 에 없음/릴리스에 MSI 없음).
+
+### 2) 버전 불일치 경고
+- Collector `GET /api/version` → `{ version: "0.7.11", build: "0.7.11+커밋" }`, `/api/status` 에도 `version`(대시보드 상단에 "감시 서버 vX" 표시).
+- 앱 `CollectorSync.GetVersionAsync` — 404 면 이 API 이전(**v0.7.10 이하**)으로 판단, 미접속은 경고 없음(앱 단독 사용 정상).
+- 시작 시·감시 서버 동기화 후·업데이트 창 닫은 뒤 비교 → 헤더에 `⚠ 감시 서버 v0.7.10 — 업데이트 필요`(툴팁·로그에 방법: 같은 PC MSI=업데이트 버튼 / 압축본=zip 교체 / 다른 PC=그 PC 에서 collector MSI).
+  감시 서버가 더 새 버전이면 `⚠ 앱 업데이트 필요`.
+
+### 검증
+- 빌드 경고 0, 테스트 **149/149**(+18: 자산 선택·ForCollectorMsi·NeedsUpdate 6케이스·버전 비교·창 문구·LaunchInstaller·스크립트 순서).
+- 부트스트랩 실제 실행(DRYRUN): 감시 서버만 → 1초에 끝나고 **가짜 앱 프로세스 생존**, 앱+감시 서버 → 종료 대기 → 앱 → 감시 서버 → 재실행 순서 로그.
+- MSI 조회 P/Invoke: 이 개발 PC 에 감시 서버 MSI 없음(259) · 설치된 다른 MSI 3종으로 제품·버전 조회 확인.
+- Collector 콘솔 기동(:5199) → `/api/version` = `0.7.11+32cc83b…`, `/api/status.version` 일치. v0.7.10 Program.cs 에 fallback 라우트 없음 → 구버전은 404.
+- 앱(버전 오버라이드 0.7.12) + 그 Collector → 헤더 배지 "⚠ 감시 서버 v0.7.11 — 업데이트 필요" 렌더 확인.
+
+### 남은 확인 (현장)
+- 실제 UAC·msiexec 로 앱+감시 서버 동시 설치, 감시 서버 단독 설치(서비스 재시작·설정 보존) — 개발 PC 에 감시 서버 MSI 가 없어 미검증.
+
 ## 2026-12-15 (44) — v0.7.10 패키징·릴리스 발행 (정지/동작 구분)
 
 - 담긴 변경: #43 — 위치 기반 동작 판정(0.2°) · 정지 중 부하 신호 판정·기준선 학습 보류(온도는 계속) · ML 창 끊기 · 재학습 스크립트 동작 구간만.
