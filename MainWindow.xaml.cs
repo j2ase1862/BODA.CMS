@@ -63,7 +63,12 @@ namespace BODA.CMS
             Loaded += async (_, _) =>
             {
                 await Vm.CheckForUpdatesAsync(silent: true);
+                Vm.RefreshLocalCollector();
                 await Vm.CheckCollectorVersionAsync();
+                // 30초마다 다시 확인 — 부팅 직후 늦게 뜨는 감시 서버(지연 자동 시작)·감시 서버 재시작이 경고에 반영되게.
+                var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+                timer.Tick += async (_, _) => await Vm.CheckCollectorVersionAsync();
+                timer.Start();
             };
         }
 

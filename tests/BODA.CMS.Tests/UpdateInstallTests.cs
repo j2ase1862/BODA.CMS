@@ -175,29 +175,44 @@ namespace BODA.CMS.Tests
             Assert.Contains("'.collector.msi.log'", s);                    // 감시 서버 MSI 로그 분리
             Assert.Contains("collector msiexec exit=", s);
             Assert.Contains("dry-run: collector msiexec skipped", s);
-            // 앱 MSI 가 있을 때만 앱 종료 대기·재실행 — 감시 서버만 올릴 때 앱을 죽이지 않는다
+            // 앱 MSI 가 있을 때만 앱 종료 대기 — 감시 서버만 올릴 때 앱을 죽이지 않는다
             int wait = s.IndexOf("WaitForExit(60000)", StringComparison.Ordinal);
-            int relaunch = s.IndexOf("'explorer.exe'", StringComparison.Ordinal);
             Assert.True(s.LastIndexOf("if ($Msi) {", wait, StringComparison.Ordinal) >= 0);
-            Assert.True(s.LastIndexOf("if ($Msi) {", relaunch, StringComparison.Ordinal) > s.IndexOf("if ($CollectorMsi)", StringComparison.Ordinal));
-            // 순서: 앱 설치 → 감시 서버 설치 → 재실행
+            // 순서: 앱 설치 → 감시 서버 설치 → 완료 표시
+            int done = s.IndexOf("Set-Content -Path $Done", StringComparison.Ordinal);
             Assert.True(s.IndexOf("Install-Msi $Msi", StringComparison.Ordinal) < s.IndexOf("Install-Msi $CollectorMsi", StringComparison.Ordinal));
-            Assert.True(s.IndexOf("Install-Msi $CollectorMsi", StringComparison.Ordinal) < relaunch);
+            Assert.True(s.IndexOf("Install-Msi $CollectorMsi", StringComparison.Ordinal) < done);
         }
 
         [Fact]
         public void BootstrapScript_HasInstallWaitRelaunchAndLogging()
         {
             string s = UpdateInstallService.BuildBootstrapScript();
-            Assert.Contains("param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [switch]$DryRun)", s);
+            Assert.Contains("param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [string]$Done, [switch]$DryRun)", s);
             Assert.Contains("WaitForExit(60000)", s);                       // 앱 종료 대기
             Assert.Contains("'msiexec.exe'", s);
             Assert.Contains("'/passive', '/norestart'", s);                 // 질문 없는 설치
             Assert.Contains("$code -eq 0 -or $code -eq 3010", s);          // 3010 = 재부팅 권장도 성공
-            Assert.Contains("'explorer.exe'", s);                          // 상승 권한 미상속 재실행
-            Assert.Contains("BODA.CMS\\BODA.CMS.exe", s);                   // MSI 기본 경로 폴백
             Assert.Contains("dry-run: msiexec skipped", s);
             Assert.DoesNotContain("Invoke-Expression", s);
+            // 관리자 권한 부트스트랩은 앱을 띄우지 않는다 — 띄우면 상승 권한이 넘어가 [웹 대시보드]가 브라우저를 못 연다(v0.7.11 현장).
+            Assert.DoesNotContain("explorer.exe", s);
+            Assert.DoesNotContain("Start-Process -FilePath $target", s);
+            Assert.Contains("Set-Content -Path $Done", s);                   // 완료 표시만 남긴다
+        }
+
+        [Fact]
+        public void RelaunchScript_WaitsForDoneFlag_ThenStartsAppWithFallback()
+        {
+            string s = UpdateInstallService.BuildRelaunchScript();
+            Assert.Contains("param([string]$Done, [string]$Exe, [string]$Log)", s);
+            Assert.Contains("AddMinutes(20)", s);                            // 완료 표시 대기 상한
+            Assert.Contains("app not relaunched", s);                        // 시간 초과면 띄우지 않는다
+            Assert.Contains("Remove-Item $Done", s);                         // 다음 업데이트에 남지 않게
+            Assert.Contains(@"BODA.CMS\BODA.CMS.exe", s);                  // MSI 기본 경로 폴백
+            Assert.Contains("Start-Process -FilePath $target", s);
+            Assert.DoesNotContain("RunAs", s);
+            Assert.DoesNotContain("explorer.exe", s);
         }
 
         /// <summary>테스트용 동기 Progress — Progress&lt;T&gt; 는 SynchronizationContext 로 포스팅해 타이밍이 흔들린다.</summary>

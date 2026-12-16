@@ -135,9 +135,12 @@ namespace BODA.CMS.ViewModels
                     ? "헤더의 업데이트 버튼으로 이 PC의 감시 서버를 올릴 수 있습니다."
                     : "릴리스의 collector zip으로 감시 서버 파일을 교체하세요.";
             string warning = probe.DescribeGap(app, hint);
+            string badge = probe.ShortGap(app);
+            if (!probe.Reachable)
+                (badge, warning) = Services.CollectorVersionProbe.Unresponsive(_localCollector.ServiceInstalled, _collectorSync.IsLocal);
             if (warning.Length > 0 && warning != CollectorVersionWarning) AppendLogSafe(warning);
             CollectorVersionWarning = warning;
-            CollectorVersionBadge = probe.ShortGap(app);
+            CollectorVersionBadge = badge;
         }
 
         public string CurrentVersionText => "v" + (_updateChecker?.CurrentVersion ?? Services.GitHubUpdateService.ResolveCurrentVersion());

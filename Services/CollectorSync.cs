@@ -37,6 +37,17 @@ namespace BODA.CMS.Services
             return string.Empty;
         }
 
+        /// <summary>
+        /// 이 PC 에 감시 서버 서비스가 설치돼 있는데 응답이 없을 때의 경고 — 미접속을 "감시 서버 없음"과 구분한다.
+        /// 다른 PC 의 감시 서버이거나 이 PC 에 서비스가 없으면 빈 문자열(앱 단독 사용도 정상).
+        /// </summary>
+        public static (string Badge, string Warning) Unresponsive(bool localServiceInstalled, bool isLocal) =>
+            localServiceInstalled && isLocal
+                ? ("⚠ 감시 서버 응답 없음",
+                   "이 PC에 감시 서버 서비스가 설치되어 있지만 응답하지 않습니다 (부팅 직후 1~2분은 정상). " +
+                   "계속되면 관리자 PowerShell에서 sc.exe start BODA.CMS.Collector 를 실행하거나 PC를 다시 시작하세요.")
+                : (string.Empty, string.Empty);
+
         /// <summary>헤더용 짧은 문구 — 차이가 없거나 확인 불가면 빈 문자열.</summary>
         public string ShortGap(Version app)
         {

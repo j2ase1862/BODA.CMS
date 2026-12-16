@@ -76,6 +76,18 @@ namespace BODA.CMS.Tests
             Assert.Equal(string.Empty, probe.ShortGap(new Version(0, 7, 11, 0)));
         }
 
+        [Theory]
+        [InlineData(true, true, true)]    // 이 PC 에 서비스가 있는데 응답 없음 → 경고
+        [InlineData(false, true, false)]  // 이 PC 에 감시 서버 없음 → 앱 단독 사용, 경고 없음
+        [InlineData(true, false, false)]  // 다른 PC 감시 서버 미접속 → 이 PC 서비스와 무관, 경고 없음
+        public void VersionProbe_Unresponsive_OnlyWhenLocalServiceInstalled(bool service, bool isLocal, bool warns)
+        {
+            (string badge, string warning) = CollectorVersionProbe.Unresponsive(service, isLocal);
+            Assert.Equal(warns, badge.Length > 0);
+            Assert.Equal(warns, warning.Length > 0);
+            if (warns) Assert.Contains("sc.exe start BODA.CMS.Collector", warning);
+        }
+
         private static UpdateInfo Info(bool collectorMsi) => new()
         {
             CurrentVersion = new Version(0, 7, 10),

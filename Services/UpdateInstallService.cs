@@ -25,8 +25,12 @@ namespace BODA.CMS.Services
     /// 관리자 권한(UAC) 부트스트랩 PowerShell 스크립트에 설치를 위임한다. 호출 측은 성공 반환 직후 앱을 종료해야 한다.
     ///
     /// 부트스트랩이 하는 일: ① 앱 프로세스 종료 대기(최대 60s, files-in-use 방지) ② msiexec /i /passive /norestart
-    /// (MSI 로그 동봉) ③ 성공(0/3010)이면 MSI 삭제 ④ explorer.exe 경유로 앱 재실행(상승 권한 미상속)
-    /// ⑤ 전 과정을 ProgramData\BODA\CMS\update-bootstrap.log 에 기록.
+    /// (MSI 로그 동봉) ③ 성공(0/3010)이면 MSI 삭제 ④ 완료 표시 파일 기록 ⑤ 전 과정을 ProgramData\BODA\CMS\update-bootstrap.log 에 기록.
+    ///
+    /// 앱 재실행은 관리자 권한 부트스트랩이 하지 않는다 — v0.7.11 까지는 explorer.exe 경유로 띄웠는데 현장 PC 에서
+    /// 상승 권한이 그대로 넘어가, 재실행된 앱의 [웹 대시보드]가 브라우저(일반 권한으로 이미 떠 있는 Chrome/Edge)에
+    /// 넘기지 못하고 조용히 실패했다. 이제 앱이 종료 직전 **일반 권한** 감시 프로세스(<see cref="BuildRelaunchScript"/>)를
+    /// 띄워 두고, 그 프로세스가 완료 표시를 보면 앱을 띄운다 — 재실행된 앱은 사용자가 직접 연 것과 같은 권한이다.
     ///
     /// 감시 서버(Collector): 이 PC 에 MSI 로 설치돼 있고 릴리스보다 낮으면(<see cref="LocalCollector.NeedsUpdate"/>)
     /// 호출 측이 collector MSI 도 내려받아 넘긴다 — 부트스트랩이 앱 다음에 설치하고, 서비스 정지·교체·재시작은
@@ -170,8 +174,10 @@ namespace BODA.CMS.Services
                 File.WriteAllText(scriptPath, BuildBootstrapScript(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
                 string exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BODA.CMS.exe");
+                string donePath = Path.Combine(DownloadDir, DoneFileName);
+                File.Delete(donePath); // 지난 업데이트의 표시가 남아 있으면 감시 프로세스가 설치 전에 앱을 띄운다
                 string args = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" " +
-                              $"-AppPid {Environment.ProcessId} -Exe \"{exe}\" -Log \"{LogPath}\"" +
+                              $"-AppPid {Environment.ProcessId} -Exe \"{exe}\" -Log \"{LogPath}\" -Done \"{donePath}\"" +
                               (msiPath is null ? string.Empty : $" -Msi \"{msiPath}\"") +
                               (collectorMsiPath is null ? string.Empty : $" -CollectorMsi \"{collectorMsiPath}\"") +
                               (dryRun ? " -DryRun" : string.Empty);
@@ -182,6 +188,10 @@ namespace BODA.CMS.Services
                     Verb = dryRun ? string.Empty : "runas", // UAC 상승 — 거부 시 Win32Exception(1223)
                 };
                 Process.Start(psi);
+
+                // 앱도 설치하면(앱 종료) 일반 권한 감시 프로세스가 설치 완료 후 앱을 다시 띄운다.
+                // 부트스트랩이 시작된 뒤에 띄운다 — UAC 거부면 여기까지 오지 않아 감시 프로세스가 남지 않는다.
+                if (msiPath is not null) StartRelaunchWatcher(exe, donePath);
                 return new(true, false, string.Empty, LogPath);
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
@@ -194,9 +204,55 @@ namespace BODA.CMS.Services
             }
         }
 
+        public const string DoneFileName = "update-done.flag";
+
+        /// <summary>
+        /// 재실행 감시 로그 — 사용자 폴더(다운로드 폴더)에 따로 둔다. ProgramData 의 부트스트랩 로그는 관리자 권한 프로세스가
+        /// 만든 파일이라 일반 권한으로는 이어 쓰지 못할 수 있다.
+        /// </summary>
+        public string RelaunchLogPath => Path.Combine(DownloadDir, "update-relaunch.log");
+
+        /// <summary>일반 권한(현재 앱과 같은 토큰)으로 재실행 감시 스크립트를 띄운다. 실패해도 설치는 진행 — 사용자가 직접 열면 된다.</summary>
+        private void StartRelaunchWatcher(string exe, string donePath)
+        {
+            try
+            {
+                string watcherPath = Path.Combine(DownloadDir, "update-relaunch.ps1");
+                File.WriteAllText(watcherPath, BuildRelaunchScript(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                var psi = new ProcessStartInfo("powershell.exe",
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{watcherPath}\" " +
+                    $"-Done \"{donePath}\" -Exe \"{exe}\" -Log \"{RelaunchLogPath}\"")
+                {
+                    UseShellExecute = false, // Verb 없음 — 상승하지 않는다
+                    CreateNoWindow = true,
+                };
+                Process.Start(psi);
+            }
+            catch { /* 재실행만 빠진다 — 설치에는 영향 없음 */ }
+        }
+
+        /// <summary>
+        /// 재실행 감시 스크립트 — 부트스트랩의 완료 표시를 최대 20분 기다렸다가 앱을 띄운다(일반 권한).
+        /// 표시가 끝내 안 오면(부트스트랩 비정상 종료) 앱을 띄우지 않는다 — 설치 중일 수 있는 MSI 와 충돌하지 않게.
+        /// </summary>
+        internal static string BuildRelaunchScript() => """
+            param([string]$Done, [string]$Exe, [string]$Log)
+            function Write-Log([string]$m) {
+                try { Add-Content -Path $Log -Value ("[{0:yyyy-MM-dd HH:mm:ss}] relaunch-watcher: {1}" -f (Get-Date), $m) -Encoding UTF8 } catch {}
+            }
+            $deadline = (Get-Date).AddMinutes(20)
+            while (-not (Test-Path $Done) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            if (-not (Test-Path $Done)) { Write-Log 'timeout - bootstrap did not finish, app not relaunched'; exit 1 }
+            Remove-Item $Done -Force -ErrorAction SilentlyContinue
+            $target = $Exe
+            if (-not (Test-Path $target)) { $target = Join-Path $env:ProgramFiles 'BODA.CMS\BODA.CMS.exe' }
+            if (Test-Path $target) { Write-Log ("relaunch (user token): {0}" -f $target); Start-Process -FilePath $target }
+            else { Write-Log ("relaunch skipped - exe not found: {0}" -f $target) }
+            """;
+
         /// <summary>부트스트랩 스크립트 본문 — 인자로만 동작하는 고정 내용(경로 인젝션 없음).</summary>
         internal static string BuildBootstrapScript() => """
-            param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [switch]$DryRun)
+            param([int]$AppPid, [string]$Msi, [string]$Exe, [string]$Log, [string]$CollectorMsi, [string]$Done, [switch]$DryRun)
             $ErrorActionPreference = 'Continue'
             function Write-Log([string]$m) {
                 try { Add-Content -Path $Log -Value ("[{0:yyyy-MM-dd HH:mm:ss}] {1}" -f (Get-Date), $m) -Encoding UTF8 } catch {}
@@ -247,14 +303,10 @@ namespace BODA.CMS.Services
                 }
             }
 
-            # 4) 앱을 닫았으면 재실행 — explorer.exe 경유로 상승 권한 미상속. 원 경로가 없으면 MSI 기본 설치 경로.
-            if ($Msi) {
-                $target = $Exe
-                if (-not (Test-Path $target)) { $target = Join-Path $env:ProgramFiles 'BODA.CMS\BODA.CMS.exe' }
-                if (Test-Path $target) {
-                    Write-Log ("relaunch: {0}" -f $target)
-                    Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $target)
-                } else { Write-Log ("relaunch skipped - exe not found: {0}" -f $target) }
+            # 4) 완료 표시 — 앱 재실행은 앱이 띄워 둔 일반 권한 감시 프로세스가 한다(여기서 띄우면 관리자 권한이 넘어간다).
+            if ($Done) {
+                try { Set-Content -Path $Done -Value ("ok={0}" -f $ok) -Encoding UTF8; Write-Log 'done flag written' }
+                catch { Write-Log ("done flag FAILED: {0}" -f $_.Exception.Message) }
             }
             Write-Log ("bootstrap end: ok={0}" -f $ok)
             """;
