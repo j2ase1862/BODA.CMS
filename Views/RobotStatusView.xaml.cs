@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
@@ -121,6 +122,9 @@ namespace BODA.CMS.Views
         {
             InitializeComponent();
             BuildRobot(DefaultProfile.Wrist);
+            // 더블클릭 원위치가 돌아갈 시점 — XAML 의 처음 카메라. 화각은 FitFieldOfView 가 함께 맞춘다.
+            if (Viewport.Camera is PerspectiveCamera initial) Viewport.DefaultCamera = initial.Clone();
+            Viewport.ResetCameraGesture = new MouseGesture(MouseAction.LeftDoubleClick);
             // 3D 는 칸을 꽉 채운다(카드가 화면 높이를 나눠 가짐). WPF PerspectiveCamera 의 FieldOfView 는 '수평' 화각이라
             // 칸이 납작해지면 세로 화각이 줄어 로봇 위가 잘린다 — 세로 화각을 고정하도록 수평 화각을 화면비로 다시 계산.
             Viewport.SizeChanged += (_, _) => FitFieldOfView();
@@ -199,6 +203,7 @@ namespace BODA.CMS.Views
             double half = Math.Tan(VerticalFovDeg * Math.PI / 360.0) * aspect;
             double fov = Math.Clamp(2 * Math.Atan(half) * 180.0 / Math.PI, 45, 120); // 좁고 긴 칸에서도 최소 45°
             if (Math.Abs(cam.FieldOfView - fov) > 0.5) cam.FieldOfView = fov;
+            if (Viewport.DefaultCamera is PerspectiveCamera home) home.FieldOfView = fov;
         }
 
         private TelemetrySourceViewModel? Vm => DataContext as TelemetrySourceViewModel;

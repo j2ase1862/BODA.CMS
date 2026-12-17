@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-17 (53) — 3D 뷰어 회전 조작 수정 (왼쪽 드래그 · Y 위쪽)
+
+**요청**: v0.7.14 개발 PC 실행 중 "뷰어에서 자세히 보려고 회전하려니 잘 안 된다".
+
+- 원인 1: HelixToolkit 기본 회전 제스처가 **오른쪽 드래그** — 안내 문구("드래그 회전")대로 왼쪽으로 끌면 아무 반응이 없었다.
+- 원인 2: Helix `ModelUpDirection` 기본값이 **Z 위** — 이 장면은 Y 위(카메라 UpDirection 0,1,0)라 턴테이블이 엉뚱한 축으로 돌아 로봇이 옆으로 넘어갔다.
+- 수정(Views/RobotStatusView.xaml·.cs): `ModelUpDirection="0,1,0"`, `RotateGesture="LeftClick"`, `PanGesture="RightClick"`,
+  더블클릭 = 처음 시점(`DefaultCamera` = XAML 초기 카메라 복제, 화각은 `FitFieldOfView` 가 함께 갱신). 안내 문구 갱신.
+- 실수와 교정: `ResetCameraGesture` 를 XAML 문자열로 넣었다가 앱이 시작하자마자 죽었다 — 형식이 `InputGesture`(문자열 변환기 없음)라
+  XamlParseException → 측정 중 반복 예외로 스택 오버플로(0xc00000fd). 코드비하인드에서 `new MouseGesture(MouseAction.LeftDoubleClick)` 로 설정.
+- 테스트: `RobotViewLayoutTests.Viewport_RotatesWithLeftDrag_AroundYUp` — XAML 의 위쪽 방향·회전 제스처 확인 + **XAML 에 쓴 Helix 속성은 모두
+  문자열 변환기가 있는 형식**인지 검사(이번 사고 재발 방지, InputGesture 는 걸리는 것 확인). 161/161.
+- 사용자 확인: 개발 PC 에서 왼쪽 드래그 회전 정상.
 ## 2026-12-17 (52) — v0.7.14 패키징·릴리스 발행 (3D 로봇 H2017 외관)
 
 - 담긴 변경: #51 — 3D 로봇 두산 H2017 외관(흰 외피·짙은 관절 커버·금속 플랜지, 상태는 링 색), 시뮬레이터 가상 부하 100 Nm 로 결함 데모 회귀 수정. 판정 규칙은 v0.7.13 과 같다.

@@ -2,6 +2,9 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:helix="http://helix-toolkit.org/wpf">
+    <!-- 3D 조작: Helix 기본값은 회전 = 오른쪽 드래그, 위쪽 = Z 축이라 왼쪽 드래그가 안 먹고 돌리면 로봇이 옆으로 넘어갔다(v0.7.14 사용자 피드백).
+         이 장면은 Y 가 위 — ModelUpDirection 을 맞추고 회전을 왼쪽 드래그로. 더블클릭은 처음 시점(DefaultCamera)으로.
+         ResetCameraGesture 는 추상 형식(InputGesture)이라 XAML 문자열로 못 넣는다 — 코드에서 설정(XAML 에 넣으면 화면 로드가 실패해 앱이 죽는다). -->
     <!-- 로봇 상태 뷰: 3D 로봇(관절 = CBM 상태 색, 자세 = 실시간 관절 각도) + 축×신호 z 히트맵 + 축별 추세.
          갱신은 코드비하인드의 5Hz UI 타이머 — 판독 표·차트와 동일한 저사양 배려 주기.
          배치는 폭에 따라 코드에서 바꾼다(ApplyLayout): 넓으면 3D | 히트맵·추세 좌우, 좁으면(채널 나란히 보기) 위아래.
@@ -28,6 +31,9 @@
                                        ZoomExtentsWhenLoaded="False" IsHeadLightEnabled="True"
                                        RotateAroundMouseDownPoint="False"
                                        CameraRotationMode="Turntable"
+                                       ModelUpDirection="0,1,0"
+                                       RotateGesture="LeftClick"
+                                       PanGesture="RightClick"
                                        Background="Transparent">
                     <helix:HelixViewport3D.Camera>
                         <PerspectiveCamera Position="0.95,0.62,0.95"
@@ -38,7 +44,7 @@
                 </helix:HelixViewport3D>
             </Border>
             <TextBlock Grid.Row="1" Foreground="#5E6A78" FontSize="11" Margin="2,4,0,0"
-                       Text="관절 링 색 = 기준선 이탈 상태(회색 = 학습 전) · 드래그 회전 / 휠 확대" />
+                       Text="관절 링 색 = 기준선 이탈 상태(회색 = 학습 전) · 왼쪽 드래그 회전 · 오른쪽 드래그 이동 · 휠 확대 · 더블클릭 원위치" />
         </Grid>
 
         <!-- 히트맵·추세: 세로로 쌓거나(좌우 배치·좁은 칸) 나란히(위아래 배치에서 폭이 넉넉할 때) — ApplyLayout -->
