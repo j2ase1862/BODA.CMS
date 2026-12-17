@@ -195,7 +195,7 @@
                                     <RadioButton Content="로봇" Margin="3,0,0,0"
                                                  IsChecked="{Binding View, Converter={StaticResource EnumToBool}, ConverterParameter=Robot}" />
                                     <views:HelpIcon Margin="5,0,14,0" HelpTitle="표시 모드 전환"
-                                                    HelpText="표: 숫자 판독 표.&#x0a;차트: 라이브 스트립 차트(최근 30초, 축별 J1~J6 라인) — '차트 신호'에서 그릴 신호를 선택합니다.&#x0a;로봇: 로봇 그림 위에 관절별 상태를 표시합니다 — 관절 색이 기준선 이탈 정도(초록→주황→빨강)이고, 히트맵·추세선으로 어느 축·신호가 문제인지 한눈에 볼 수 있습니다." />
+                                                    HelpText="표: 숫자 판독 표.&#x0a;차트: 라이브 스트립 차트(최근 30초, 축별 J1~J6 라인) — '차트 신호'에서 그릴 신호를 선택합니다.&#x0a;로봇: 로봇 그림 위에 관절별 상태를 표시합니다 — 관절 측면의 링 색이 기준선 이탈 정도(초록→주황→빨강, 회색 = 학습 전)이고, 히트맵·추세선으로 어느 축·신호가 문제인지 한눈에 볼 수 있습니다." />
                                     <TextBlock Text="등급" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0" />
                                     <ComboBox Width="72" VerticalContentAlignment="Center"
                                               ItemsSource="{Binding TierOptions}"

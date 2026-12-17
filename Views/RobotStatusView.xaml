@@ -38,7 +38,7 @@
                 </helix:HelixViewport3D>
             </Border>
             <TextBlock Grid.Row="1" Foreground="#5E6A78" FontSize="11" Margin="2,4,0,0"
-                       Text="관절 색 = 기준선 이탈 상태 · 드래그 회전 / 휠 확대" />
+                       Text="관절 링 색 = 기준선 이탈 상태(회색 = 학습 전) · 드래그 회전 / 휠 확대" />
         </Grid>
 
         <!-- 히트맵·추세: 세로로 쌓거나(좌우 배치·좁은 칸) 나란히(위아래 배치에서 폭이 넉넉할 때) — ApplyLayout -->

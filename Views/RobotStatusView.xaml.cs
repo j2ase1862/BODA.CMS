@@ -37,13 +37,18 @@ namespace BODA.CMS.Views
             new[] { "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B" }
                 .Select(Frozen).ToArray();
 
-        // 3D 재질 — 상태별로 미리 만들어 참조만 교체한다 (같은 참조 재대입은 WPF no-op).
-        private static readonly Material ArmMaterial = MakeMaterial("#F4F6F8", emissive: null);
-        private static readonly Material DarkMaterial = MakeMaterial("#4A5563", emissive: null);
-        private static readonly Material OkMaterial = MakeMaterial("#2E9E5B", "#0E2A1A");
-        private static readonly Material WarnMaterial = MakeMaterial("#D98A00", "#3A2600");
-        private static readonly Material BadMaterial = MakeMaterial("#D2453A", "#4A1410");
-        private static readonly Material MutedMaterial = MakeMaterial("#7A8592", emissive: null);
+        // 3D 재질 — 두산 협동로봇(H2017 기준) 외관: 흰 외피 + 짙은 회색 관절 측면 커버 + 금속 회색 공구 플랜지.
+        // CBM 상태는 관절 전체를 칠하지 않고 측면 커버 위 링(LED 처럼 약하게 발광)으로만 표시한다.
+        // 상태별 재질은 미리 만들어 참조만 교체한다 (같은 참조 재대입은 WPF no-op).
+        private static readonly Material ShellMaterial = MakeMaterial("#F2F3F5", null, "#55FFFFFF", 60);   // 흰 외피(약한 광택)
+        private static readonly Material CapMaterial = MakeMaterial("#2F3438", null, "#30FFFFFF", 30);     // 관절 측면 커버
+        private static readonly Material FlangeMaterial = MakeMaterial("#9AA1A9", null, "#70FFFFFF", 80);  // 공구 플랜지(금속)
+        private static readonly Material GripperMaterial = MakeMaterial("#3B4046", null, "#40FFFFFF", 40);
+        private static readonly Material MountMaterial = MakeMaterial("#5A6169", null, "#30FFFFFF", 30);   // 설치 받침
+        private static readonly Material OkMaterial = MakeMaterial("#4A9E70", "#061A0E");    // 정상은 차분하게 — 눈에 띄는 건 주의·이상만
+        private static readonly Material WarnMaterial = MakeMaterial("#E59400", "#4A2F00");
+        private static readonly Material BadMaterial = MakeMaterial("#E0453A", "#5A1510");
+        private static readonly Material MutedMaterial = MakeMaterial("#C3C9D0", null);                  // 학습 전·미사용 — 꺼진 링
 
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
@@ -205,11 +210,11 @@ namespace BODA.CMS.Views
             return b;
         }
 
-        private static Material MakeMaterial(string diffuse, string? emissive)
+        private static Material MakeMaterial(string diffuse, string? emissive, string specular = "#30FFFFFF", double power = 40)
         {
             var group = new MaterialGroup();
             group.Children.Add(new DiffuseMaterial(Frozen(diffuse)));
-            group.Children.Add(new SpecularMaterial(Frozen("#30FFFFFF"), 40));
+            group.Children.Add(new SpecularMaterial(Frozen(specular), power));
             if (emissive is not null)
                 group.Children.Add(new EmissiveMaterial(Frozen(emissive)));
             group.Freeze();
@@ -221,9 +226,58 @@ namespace BODA.CMS.Views
         private static GeometryModel3D Cylinder(Point3D from, Point3D to, double radius, Material material)
         {
             var mb = new MeshBuilder(true, false);
-            mb.AddCylinder(from, to, radius, 24, true, true);
+            mb.AddCylinder(from, to, radius, 48, true, true);
             MeshGeometry3D mesh = mb.ToMesh(true);
             return new GeometryModel3D(mesh, material);
+        }
+
+        /// <summary>테이퍼 링크(밑동이 굵고 끝이 가는 원뿔대) — 실물 팔처럼 관절 쪽으로 갈수록 가늘게.</summary>
+        private static GeometryModel3D Taper(Point3D from, Point3D to, double r0, double r1, Material material)
+        {
+            Vector3D d = to - from;
+            var mb = new MeshBuilder(true, false);
+            mb.AddCone(from, d, r0, r1, d.Length, true, true, 48);
+            return new GeometryModel3D(mb.ToMesh(true), material);
+        }
+
+        /// <summary>
+        /// 피치 관절 하우징(축 방향 a→b): 흰 원통 + 양 끝 짙은 측면 커버 + 커버 위 상태 링(반환 = 상태 마커).
+        /// 링은 커버보다 살짝 튀어나온 원판 위에 더 작은 짙은 원판을 얹어 고리 모양으로 보이게 한다.
+        /// </summary>
+        private static GeometryModel3D PitchHousing(Model3DGroup g, Point3D a, Point3D b, double r)
+        {
+            Vector3D d = b - a;
+            d.Normalize();
+            const double cap = 0.006, ringH = 0.0015, hubH = 0.0028;
+            g.Children.Add(Cylinder(a, b, r, ShellMaterial));
+            g.Children.Add(Cylinder(a - d * cap, a, r * 0.97, CapMaterial));
+            g.Children.Add(Cylinder(b, b + d * cap, r * 0.97, CapMaterial));
+
+            var mb = new MeshBuilder(true, false);
+            mb.AddCylinder(a - d * (cap + ringH), a - d * cap, r * 0.80, 48, true, true);
+            mb.AddCylinder(b + d * cap, b + d * (cap + ringH), r * 0.80, 48, true, true);
+            var ring = new GeometryModel3D(mb.ToMesh(true), MutedMaterial);
+            g.Children.Add(ring);
+            g.Children.Add(Cylinder(a - d * (cap + hubH), a - d * (cap + 0.0008), r * 0.60, CapMaterial));
+            g.Children.Add(Cylinder(b + d * (cap + 0.0008), b + d * (cap + hubH), r * 0.60, CapMaterial));
+            return ring;
+        }
+
+        /// <summary>
+        /// 롤 관절 하우징(링크와 같은 축 a→b): 흰 원통 + 아래쪽 짙은 이음 띠 + 가운데 상태 띠(반환 = 상태 마커).
+        /// 롤 관절은 양 끝이 링크에 가려 측면 커버가 안 보이므로 둘레 띠로 상태를 보인다.
+        /// </summary>
+        private static GeometryModel3D RollHousing(Model3DGroup g, Point3D a, Point3D b, double r)
+        {
+            Vector3D d = b - a;
+            double len = d.Length;
+            d.Normalize();
+            g.Children.Add(Cylinder(a, b, r, ShellMaterial));
+            g.Children.Add(Cylinder(a, a + d * 0.006, r * 1.02, CapMaterial));
+            Point3D mid = a + d * (len * 0.55);
+            var band = Cylinder(mid - d * 0.005, mid + d * 0.005, r * 1.025, MutedMaterial);
+            g.Children.Add(band);
+            return band;
         }
 
         private static GeometryModel3D Box(Point3D center, double dx, double dy, double dz, Material material)
@@ -299,31 +353,28 @@ namespace BODA.CMS.Views
                 Transform = new RotateTransform3D(new AxisAngleRotation3D(new Vector3D(0, 1, 0), BaseYawDeg)),
             };
 
-            // 바닥 원판 + 받침대 (정적)
-            root.Children.Add(Cylinder(new Point3D(0, -0.006, 0), new Point3D(0, 0, 0), 0.33,
-                MakeMaterial("#AEB6C0", null)));
-            root.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.06, 0), 0.085, DarkMaterial));
+            // 바닥 원판 + 설치 받침 + 베이스(정적). 베이스는 흰 외피에 짙은 바닥 플랜지(H2017 처럼 굵게).
+            root.Children.Add(Cylinder(new Point3D(0, -0.006, 0), new Point3D(0, 0, 0), 0.30,
+                MakeMaterial("#B9C0C8", null)));
+            root.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.012, 0), 0.098, MountMaterial));
+            root.Children.Add(Cylinder(new Point3D(0, 0.012, 0), new Point3D(0, 0.06, 0), 0.082, ShellMaterial));
 
-            // 팔 부분은 UR(UR5e ×0.62 축소)과 대조한 것: J1 수직, J2·J3 평행 피치(로컬 Z). 손목(J4~J6)은 벤더별 빌더.
-            // 각 그룹의 자식 지오메트리는 그룹 로컬 원점 기준이고, 관절 위치·축은 ChainFor 표에서 온다.
+            // 형상은 외관만 바꾼다 — 관절 위치·축(ChainFor 표)은 그대로라 자세(실기 대조로 확정한 값)는 변하지 않는다.
+            // 각 그룹의 자식 지오메트리는 그룹 로컬 원점 기준.
 
-            // J1 (베이스 요) — Y축 회전
+            // J1 (베이스 요) — Y축 회전. 굵은 세로 하우징
             Model3DGroup g1 = JointGroup(root, 0, chain[0]);
-            _jointMarkers[0] = Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.05, 0), 0.062, MutedMaterial);
-            g1.Children.Add(_jointMarkers[0]);
-            g1.Children.Add(Cylinder(new Point3D(0, 0.05, 0), new Point3D(0, 0.10, 0), 0.048, ArmMaterial));
+            _jointMarkers[0] = RollHousing(g1, new Point3D(0, 0, 0), new Point3D(0, 0.10, 0), 0.072);
 
-            // J2 (어깨 피치) — Z축. 어깨 하우징은 J2 축 방향 원기둥, 상완은 그 바깥 끝에서 시작
+            // J2 (어깨 피치) — Z축. 큰 어깨 하우징(측면 커버 + 상태 링), 상완은 그 바깥 끝에서 시작
             Model3DGroup g2 = JointGroup(g1, 1, chain[1]);
-            _jointMarkers[1] = Cylinder(new Point3D(0, 0, -0.045), new Point3D(0, 0, 0.10), 0.05, MutedMaterial);
-            g2.Children.Add(_jointMarkers[1]);
-            g2.Children.Add(Cylinder(new Point3D(0, 0, 0.085), new Point3D(0, 0.265, 0.085), 0.038, ArmMaterial));
+            _jointMarkers[1] = PitchHousing(g2, new Point3D(0, 0, -0.055), new Point3D(0, 0, 0.122), 0.066);
+            g2.Children.Add(Taper(new Point3D(0, 0, 0.085), new Point3D(0, 0.265, 0.085), 0.050, 0.043, ShellMaterial));
 
             // J3 (팔꿈치 피치) — 전완은 팔꿈치 안쪽(어깨 평면 근처)으로 되돌아온다
             Model3DGroup g3 = JointGroup(g2, 2, chain[2]);
-            _jointMarkers[2] = Cylinder(new Point3D(0, 0, -0.10), new Point3D(0, 0, 0.035), 0.042, MutedMaterial);
-            g3.Children.Add(_jointMarkers[2]);
-            g3.Children.Add(Cylinder(new Point3D(0, 0, -0.065), new Point3D(0, 0.245, -0.065), 0.032, ArmMaterial));
+            _jointMarkers[2] = PitchHousing(g3, new Point3D(0, 0, -0.108), new Point3D(0, 0, 0.040), 0.056);
+            g3.Children.Add(Taper(new Point3D(0, 0, -0.065), new Point3D(0, 0.245, -0.065), 0.042, 0.035, ShellMaterial));
 
             if (wrist == WristKind.OffsetPitch) BuildWristOffsetPitch(g3, chain);
             else BuildWristRollPitchRoll(g3, chain);
@@ -337,45 +388,50 @@ namespace BODA.CMS.Views
         {
             // J4 (손목1 피치) — J3 와 평행. 하우징이 전완 끝에서 바깥으로 나가고 짧은 링크(d5)가 이어진다
             Model3DGroup g4 = JointGroup(g3, 3, chain[3]);
-            _jointMarkers[3] = Cylinder(new Point3D(0, 0, -0.085), new Point3D(0, 0, 0.035), 0.033, MutedMaterial);
-            g4.Children.Add(_jointMarkers[3]);
-            g4.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.062, 0), 0.028, ArmMaterial));
+            _jointMarkers[3] = PitchHousing(g4, new Point3D(0, 0, -0.088), new Point3D(0, 0, 0.038), 0.040);
+            g4.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.062, 0), 0.033, ShellMaterial));
 
             // J5 (손목2) — J4→J5 링크 방향(Y) 축. 하우징은 그 축 방향 원기둥, 이어 d6 링크가 측면(+Z)으로
             Model3DGroup g5 = JointGroup(g4, 4, chain[4]);
-            _jointMarkers[4] = Cylinder(new Point3D(0, -0.03, 0), new Point3D(0, 0.03, 0), 0.033, MutedMaterial);
-            g5.Children.Add(_jointMarkers[4]);
-            g5.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0, 0.062), 0.026, ArmMaterial));
+            _jointMarkers[4] = PitchHousing(g5, new Point3D(0, -0.034, 0), new Point3D(0, 0.034, 0), 0.038);
+            g5.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0, 0.062), 0.031, ShellMaterial));
 
             // J6 (손목3 = 플랜지) — 공구축(Z) 회전 + 그리퍼 손가락은 +Z 방향
             Model3DGroup g6 = JointGroup(g5, 5, chain[5]);
-            _jointMarkers[5] = Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0, 0.025), 0.028, MutedMaterial);
-            g6.Children.Add(_jointMarkers[5]);
-            g6.Children.Add(Box(new Point3D(0.014, 0, 0.048), 0.008, 0.02, 0.045, ArmMaterial));
-            g6.Children.Add(Box(new Point3D(-0.014, 0, 0.048), 0.008, 0.02, 0.045, ArmMaterial));
+            _jointMarkers[5] = Flange(g6, new Point3D(0, 0, 0), new Vector3D(0, 0, 1));
+            g6.Children.Add(Box(new Point3D(0.014, 0, 0.050), 0.009, 0.022, 0.042, GripperMaterial));
+            g6.Children.Add(Box(new Point3D(-0.014, 0, 0.050), 0.009, 0.022, 0.042, GripperMaterial));
         }
 
         /// <summary>롤-피치-롤 손목 (Doosan 등 전통 6축). 손목이 전완 평면(z=-0.065)에서 일직선으로 이어진다.</summary>
         private void BuildWristRollPitchRoll(Model3DGroup g3, JointFrame[] chain)
         {
-            // J4 (전완 롤) — 전완 축(Y) 회전. 하우징은 전완 끝의 롤 축 원기둥
+            // J4 (전완 롤) — 전완 축(Y) 회전. 하우징은 전완 끝의 롤 축 원기둥, 이어 손목 링크
             Model3DGroup g4 = JointGroup(g3, 3, chain[3]);
-            _jointMarkers[3] = Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.05, 0), 0.036, MutedMaterial);
-            g4.Children.Add(_jointMarkers[3]);
-            g4.Children.Add(Cylinder(new Point3D(0, 0.05, 0), new Point3D(0, 0.10, 0), 0.030, ArmMaterial));
+            _jointMarkers[3] = RollHousing(g4, new Point3D(0, 0, 0), new Point3D(0, 0.06, 0), 0.042);
+            g4.Children.Add(Taper(new Point3D(0, 0.06, 0), new Point3D(0, 0.10, 0), 0.036, 0.033, ShellMaterial));
 
-            // J5 (손목 피치) — 롤 축에 수직(Z). 하우징은 피치 축 방향 원기둥
+            // J5 (손목 피치) — 롤 축에 수직(Z). 하우징은 피치 축 방향 원기둥(측면 커버 + 상태 링)
             Model3DGroup g5 = JointGroup(g4, 4, chain[4]);
-            _jointMarkers[4] = Cylinder(new Point3D(0, 0, -0.042), new Point3D(0, 0, 0.042), 0.033, MutedMaterial);
-            g5.Children.Add(_jointMarkers[4]);
-            g5.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.055, 0), 0.027, ArmMaterial));
+            _jointMarkers[4] = PitchHousing(g5, new Point3D(0, 0, -0.045), new Point3D(0, 0, 0.045), 0.040);
+            g5.Children.Add(Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.055, 0), 0.032, ShellMaterial));
 
             // J6 (플랜지 롤) — 공구축(Y) 회전 + 그리퍼 손가락은 +Y 방향
             Model3DGroup g6 = JointGroup(g5, 5, chain[5]);
-            _jointMarkers[5] = Cylinder(new Point3D(0, 0, 0), new Point3D(0, 0.028, 0), 0.028, MutedMaterial);
-            g6.Children.Add(_jointMarkers[5]);
-            g6.Children.Add(Box(new Point3D(0.014, 0.05, 0), 0.008, 0.045, 0.02, ArmMaterial));
-            g6.Children.Add(Box(new Point3D(-0.014, 0.05, 0), 0.008, 0.045, 0.02, ArmMaterial));
+            _jointMarkers[5] = Flange(g6, new Point3D(0, 0, 0), new Vector3D(0, 1, 0));
+            g6.Children.Add(Box(new Point3D(0.014, 0.052, 0), 0.009, 0.042, 0.022, GripperMaterial));
+            g6.Children.Add(Box(new Point3D(-0.014, 0.052, 0), 0.009, 0.042, 0.022, GripperMaterial));
+        }
+
+        /// <summary>J6 공구 플랜지: 흰 손목 끝 → 상태 띠 → 금속 플랜지 판 → 그리퍼 받침. 반환 = 상태 마커(띠).</summary>
+        private static GeometryModel3D Flange(Model3DGroup g, Point3D o, Vector3D axis)
+        {
+            g.Children.Add(Cylinder(o, o + axis * 0.012, 0.031, ShellMaterial));
+            var band = Cylinder(o + axis * 0.012, o + axis * 0.018, 0.0315, MutedMaterial);
+            g.Children.Add(band);
+            g.Children.Add(Cylinder(o + axis * 0.018, o + axis * 0.026, 0.029, FlangeMaterial));
+            g.Children.Add(Cylinder(o + axis * 0.026, o + axis * 0.031, 0.022, GripperMaterial));
+            return band;
         }
 
         private static double Pos(float[]? arr, int i) =>

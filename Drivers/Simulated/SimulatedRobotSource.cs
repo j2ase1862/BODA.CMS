@@ -27,6 +27,15 @@ namespace BODA.CMS.Drivers.Simulated
         private const double FaultTorqueGain = 0.35;   // 토크/전류 +35%
         private const double FaultTempRiseC = 6;       // 온도 +6℃
 
+        /// <summary>
+        /// 자세 의존 중력 부하의 최대 크기(Nm) — 두산 H2017(가반하중 20kg·도달 1.7m)급 어깨·팔꿈치 부하 수준.
+        /// CBM 의 신호별 σ 하한(외란 1.0 Nm 등)은 실기 기준이라, 예전 값 25 Nm 에서는 +35% 결함이 1~3 Nm 에 그쳐
+        /// 하한에 묻혀 검출되지 않았다(v0.7.9 이후 데모 회귀). 실기 규모로 맞춰 데모가 실제 감도와 같은 조건이 되게 한다.
+        /// </summary>
+        private const double GravityScaleNm = 100.0;
+        /// <summary>전류 = |부하| / 토크상수(Nm/A) + 무부하 전류 — 100 Nm 에서 약 6.7 A.</summary>
+        private const double TorquePerAmp = 15.0;
+
         private readonly bool _deep;
         private readonly int _intervalMs;
         private readonly double? _faultStartSeconds;
@@ -128,12 +137,12 @@ namespace BODA.CMS.Drivers.Simulated
                 vel[j] = (float)(AmplitudeDeg[j] * w * Math.Cos(w * t + ph));
 
                 // 자세 의존 중력 부하 흉내 + 노이즈
-                double gravity = 25.0 * Math.Cos(pos[j] * Math.PI / 180.0) * (1.0 - j * 0.12);
+                double gravity = GravityScaleNm * Math.Cos(pos[j] * Math.PI / 180.0) * (1.0 - j * 0.12);
                 double noise = (_rng.NextDouble() - 0.5) * 0.6;
                 model[j] = (float)gravity;
                 jts[j] = (float)(gravity + noise);
                 ext[j] = (float)(jts[j] - model[j]);
-                cur[j] = (float)(Math.Abs(gravity) / 9.0 + 0.4 + Math.Abs(noise) * 0.2);
+                cur[j] = (float)(Math.Abs(gravity) / TorquePerAmp + 0.4 + Math.Abs(noise) * 0.2);
                 temp[j] = (float)(31.0 + j + 1.5 * Math.Sin(t / 45.0));
             }
 
